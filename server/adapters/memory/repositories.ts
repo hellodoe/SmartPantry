@@ -156,6 +156,14 @@ export function createMemoryRepositories(): Repositories {
         db.receipts.set(id, updated);
         return copy(updated);
       },
+      async transition(householdId, id, from, patch) {
+        // Checked and written synchronously, with no await in between, so no other call interleaves.
+        const receipt = owned(db.receipts, householdId, id);
+        if (!receipt || receipt.status !== from) return null;
+        const updated: Receipt = { ...receipt, ...patch, updatedAt: now() };
+        db.receipts.set(id, updated);
+        return copy(updated);
+      },
       async listWithPhotoUploadedBefore(before) {
         return [...db.receipts.values()].filter((r) => r.storagePath !== null && r.createdAt < before).map(copy);
       },

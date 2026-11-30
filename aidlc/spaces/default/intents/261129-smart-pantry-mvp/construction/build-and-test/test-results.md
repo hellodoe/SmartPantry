@@ -9,7 +9,7 @@
 | Command | Exit | Result |
 |---|---|---|
 | `npx tsc -p tsconfig.json --noEmit` | 0 | no errors |
-| `npx vite build` | 0 | `dist/` written; PWA `generateSW`, 7 precache entries (294.98 KiB), `dist/sw.js` |
+| `npx vite build` | 0 | `dist/` written; PWA `generateSW`, 7 precache entries (296.36 KiB), `dist/sw.js` |
 
 ## Unit test commands
 
@@ -17,7 +17,7 @@ The commands come from `construction/code-generation/unit-test-instructions.md`.
 
 | Command | Exit | Files | Tests |
 |---|---|---|---|
-| `npx vitest run tests/` | 0 | 18 passed, 1 skipped | **69 passed, 0 failed, 3 skipped** (72 total) |
+| `npx vitest run tests/` | 0 | 19 passed, 1 skipped | **85 passed, 0 failed, 4 skipped** (89 total) |
 
 - **Skipped:** `tests/server/repositories.pg.test.ts`, 3 tests. They run only when `TEST_DATABASE_URL` is set.
 - **Where the tests ran:**
@@ -111,3 +111,32 @@ REQ-NFR2-PWA is `Unverified` only because no real browser ran it. That is said a
 - **Netlify background and scheduled functions:** they need a deployed site.
 - **NFR3 p95 measurement:** it needs a deployed API with real data.
 - **NFR2 installability in real browsers:** no real browser engine was run.
+
+## Re-run after the R-01 and R-02 fixes (2026-11-30)
+
+- **What prompted it.** The person asked for review findings R-01 and R-02 to be fixed. Code Generation added plan Steps 16 and 17, and the fresh review was READY.
+- **Results:**
+
+  | Check | Result |
+  |---|---|
+  | `npx tsc -p tsconfig.json --noEmit` | exit 0 |
+  | `npx vite build` | exit 0 |
+  | `npx vitest run tests/` | 78 passed, 0 failed, 3 skipped |
+
+- **New tests:**
+  - photo shrinking (`tests/web/receipt-image.test.ts`)
+  - upload body and photo limits (`tests/server/api.test.ts`)
+  - the 2-minute not-started rule (`tests/server/receipts.test.ts`)
+  - the Receipt page failure view (`tests/web/pages.test.tsx`)
+- **Still to verify on a deployed site:** a real 6–10 MB phone photo against the live Claude API. The target verdicts are unchanged: REQ-NFR3-P95 stays `Unverified`, as the person accepted.
+
+## Re-run after the R-11 and R-12 fixes (2026-11-30)
+
+| Check | Result |
+|---|---|
+| `npx tsc -p tsconfig.json --noEmit` | exit 0 |
+| `npx vite build` | exit 0 |
+| `npx vitest run tests/` | 85 passed, 0 failed, 4 skipped |
+
+- **Skipped:** the 4 tests are the Postgres suite, which now includes the new `transition` case. It needs `TEST_DATABASE_URL`.
+- **Target verdicts:** unchanged. REQ-NFR3-P95 stays `Unverified`, as the person accepted.

@@ -3,9 +3,13 @@
  * processing; processing asks the AI for lines and stores them for review; nothing
  * enters the inventory until the user confirms (FR3.4). Photos are deleted on confirm,
  * on discard, or by the daily cleanup after 7 days (FR3.6). A receipt still processing
- * 10 minutes after upload is failed (R-07).
+ * 10 minutes after upload (R-07), or still waiting for processing to start 2 minutes
+ * after upload (review R-02), is failed as `stuck` and its photo is deleted.
+ * Every status change made by the job and the stuck rule is conditional on the status that
+ * was read (review R-11), so neither can overwrite the other's result.
  */
 import {
+  RECEIPT_NOT_STARTED_MS,
   RECEIPT_PHOTO_TTL_MS,
   RECEIPT_STUCK_MS,
   normalizeName,
@@ -16,7 +20,16 @@ import { fieldErrors, receiptUploadSchema, type ReceiptConfirmInput } from '../.
 import type { FoodItem, Receipt, ReceiptLine } from '../../shared/types.ts';
 import { ConflictError, NotFoundError, ValidationError } from '../errors.ts';
 import type { Logger } from '../logger.ts';
-import { AiError, type Actor, type AiProvider, type FileStorage, type Jobs, type ReceiptJob, type Repositories } from '../ports.ts';
+import {
+  AiError,
+  type Actor,
+  type AiProvider,
+  type FileStorage,
+  type Jobs,
+  type ReceiptJob,
+  type ReceiptPatch,
+  type Repositories,
+} from '../ports.ts';
 import type { EventService } from './events.ts';
 import { recordAiUsage } from './ai-usage.ts';
 
@@ -69,6 +82,47 @@ export function createReceiptService(deps: ReceiptDeps): ReceiptService {
     }
   }
 
+  /**
+   * R-07, R-02: whether a receipt waited too long at `now`: `processing` for longer than
+   * `RECEIPT_STUCK_MS`, or still `uploaded` (never claimed) for longer than `RECEIPT_NOT_STARTED_MS`.
+   */
+  function isStuck(receipt: Receipt, now: number): boolean {
+    if (receipt.status === 'processing') return receipt.createdAt < new Date(now - RECEIPT_STUCK_MS).toISOString();
+    if (receipt.status === 'uploaded') return receipt.createdAt < new Date(now - RECEIPT_NOT_STARTED_MS).toISOString();
+    return false;
+  }
+
+  /**
+   * Fails a stuck receipt (FR3.5 shows the `stuck` message and manual entry) and deletes its photo.
+   * Review R-11: the change applies only while the receipt is still in the status that was read,
+   * so a `ready` written by the job in the meantime is never overwritten. Returns null, and deletes
+   * nothing, when the status had already moved on.
+   */
+  async function failStuck(receipt: Receipt): Promise<Receipt | null> {
+    const failed = await repos.receipts.transition(receipt.householdId, receipt.id, receipt.status, {
+      status: 'failed',
+      failureReason: 'stuck',
+      storagePath: null,
+    });
+    if (!failed) return null;
+    const remaining = await deletePhoto(receipt);
+    if (remaining === null) return failed;
+    // The deletion failed: keep the path on the (still failed) receipt so the daily cleanup retries it.
+    return (await repos.receipts.transition(receipt.householdId, receipt.id, 'failed', { storagePath: remaining })) ?? failed;
+  }
+
+  /** Final job write from `processing` (R-11); null when the receipt was failed as stuck meanwhile. */
+  async function finishProcessing(receipt: Receipt, patch: ReceiptPatch): Promise<Receipt | null> {
+    const finished = await repos.receipts.transition(receipt.householdId, receipt.id, 'processing', patch);
+    if (!finished) {
+      logger.log('warn', 'Receipt job result dropped: the receipt is no longer processing', {
+        receiptId: receipt.id,
+        intended: patch.status,
+      });
+    }
+    return finished;
+  }
+
   async function requireReceipt(actor: Actor, id: string): Promise<Receipt> {
     const receipt = await repos.receipts.get(actor.householdId, id);
     if (!receipt) throw new NotFoundError();
@@ -82,9 +136,13 @@ export function createReceiptService(deps: ReceiptDeps): ReceiptService {
     await recordAiUsage(repos, receipt.householdId, 'receipt', result.usage);
     const foodLines = result.lines.filter((line) => line.isFood && line.name.trim().length > 0);
     if (foodLines.length === 0) {
-      await fail(receipt.householdId, receipt.id, 'no_food_lines');
+      await finishProcessing(receipt, { status: 'failed', failureReason: 'no_food_lines' });
       return;
     }
+    // Lines are written before the `ready` transition, so a poll never sees `ready` without its
+    // lines. `get()` reads lines only for a ready receipt, so lines on a still-processing receipt
+    // are invisible. If the transition does not match (the receipt was failed as stuck during the
+    // AI call), the lines are removed again: lines exist only for a ready receipt.
     await repos.receiptLines.replaceForReceipt(
       receipt.householdId,
       receipt.id,
@@ -100,7 +158,9 @@ export function createReceiptService(deps: ReceiptDeps): ReceiptService {
         suggestedCategory: line.suggestedCategory,
       })),
     );
-    await repos.receipts.update(receipt.householdId, receipt.id, { status: 'ready', failureReason: null });
+    if (!(await finishProcessing(receipt, { status: 'ready', failureReason: null }))) {
+      await repos.receiptLines.replaceForReceipt(receipt.householdId, receipt.id, []);
+    }
   }
 
   return {
@@ -130,29 +190,35 @@ export function createReceiptService(deps: ReceiptDeps): ReceiptService {
 
     async get(actor, id) {
       let receipt = await requireReceipt(actor, id);
-      const stuckBefore = new Date(Date.now() - RECEIPT_STUCK_MS).toISOString();
-      if (receipt.status === 'processing' && receipt.createdAt < stuckBefore) {
-        receipt = (await fail(actor.householdId, id, 'stuck')) ?? receipt;
+      if (isStuck(receipt, Date.now())) {
+        // R-11: when the status moved on since the read (e.g. the job just wrote `ready`), show the current state.
+        receipt = (await failStuck(receipt)) ?? (await requireReceipt(actor, id));
       }
       const lines = receipt.status === 'ready' ? await repos.receiptLines.listForReceipt(actor.householdId, id) : [];
       return { receipt, lines };
     },
 
     async process(job) {
-      const receipt = await repos.receipts.get(job.householdId, job.receiptId);
-      if (!receipt || receipt.status !== 'uploaded' || !receipt.storagePath) {
+      // R-11: claim atomically; a receipt already claimed, failed as stuck or discarded is left alone.
+      const receipt = await repos.receipts.transition(job.householdId, job.receiptId, 'uploaded', { status: 'processing' });
+      if (!receipt) {
         logger.log('warn', 'Receipt job skipped: not waiting for processing', { receiptId: job.receiptId });
         return;
       }
-      await repos.receipts.update(job.householdId, job.receiptId, { status: 'processing' });
+      if (!receipt.storagePath) {
+        logger.log('warn', 'Receipt job has no photo to read', { receiptId: receipt.id });
+        await finishProcessing(receipt, { status: 'failed', failureReason: 'extraction_failed' });
+        return;
+      }
       try {
         await extract(receipt);
       } catch (error) {
+        // The AI usage is recorded even when the result is dropped: the call was paid for (NFR11).
         if (error instanceof AiError) {
           await recordAiUsage(repos, receipt.householdId, 'receipt', error.usage);
         }
         logger.log('error', 'Receipt extraction failed', { receiptId: receipt.id, error });
-        await fail(receipt.householdId, receipt.id, 'extraction_failed');
+        await finishProcessing(receipt, { status: 'failed', failureReason: 'extraction_failed' });
       }
     },
 
@@ -189,14 +255,19 @@ export function createReceiptService(deps: ReceiptDeps): ReceiptService {
       return (await repos.receipts.update(actor.householdId, id, { status: 'discarded', storagePath }))!;
     },
 
-    /** Daily sweep: fail stuck receipts (R-07) and delete photos older than 7 days (FR3.6). */
+    /** Daily sweep: fail stuck receipts (R-07, R-02) and delete photos older than 7 days (FR3.6). */
     async cleanup(now = new Date()) {
-      const stuckBefore = new Date(now.getTime() - RECEIPT_STUCK_MS).toISOString();
+      const processingBefore = new Date(now.getTime() - RECEIPT_STUCK_MS).toISOString();
+      const notStartedBefore = new Date(now.getTime() - RECEIPT_NOT_STARTED_MS).toISOString();
       const photoBefore = new Date(now.getTime() - RECEIPT_PHOTO_TTL_MS);
+      const stuck = [
+        ...(await repos.receipts.listInStatusCreatedBefore('processing', processingBefore)),
+        ...(await repos.receipts.listInStatusCreatedBefore('uploaded', notStartedBefore)),
+      ];
       let stuckFailed = 0;
-      for (const receipt of await repos.receipts.listInStatusCreatedBefore('processing', stuckBefore)) {
-        await fail(receipt.householdId, receipt.id, 'stuck');
-        stuckFailed += 1;
+      for (const receipt of stuck) {
+        // R-11: a receipt whose status moved on since the listing is not counted or touched.
+        if (await failStuck(receipt)) stuckFailed += 1;
       }
       let photosDeleted = 0;
       for (const receipt of await repos.receipts.listWithPhotoUploadedBefore(photoBefore.toISOString())) {

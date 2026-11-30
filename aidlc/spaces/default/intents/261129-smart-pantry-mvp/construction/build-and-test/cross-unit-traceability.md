@@ -15,7 +15,7 @@ This is a zero-Unit build: Code Generation built every requirement as one stage,
 | FR2.4 | yes | code-generation | `tests/server/inventory.test.ts` |
 | FR2.5 | yes | code-generation | `shared/domain.ts` |
 | FR2.6 | yes | code-generation | `web/src/pages/InventoryPage.tsx` |
-| FR3.1 | yes | code-generation | `shared/schemas.ts` |
+| FR3.1 | yes | code-generation | `web/src/receipt-image.ts` |
 | FR3.2 | yes | code-generation | `web/src/pages/ReceiptPage.tsx` |
 | FR3.3 | yes | code-generation | `server/adapters/anthropic-ai.ts` |
 | FR3.4 | yes | code-generation | `web/src/components/ReceiptReview.tsx` |

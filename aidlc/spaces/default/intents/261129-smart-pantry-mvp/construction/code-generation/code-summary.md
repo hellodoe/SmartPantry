@@ -92,9 +92,45 @@ All application code is at the workspace root. The record directory only receive
   - `tests/server/plans-account-report.test.ts`: 1 case (FR7.1).
 - **Result.** 20 new tests in total, all passing; no defect was exposed. The plan estimated 10–12; the extra ones are the edge cases that the construction rules require.
 
+## Review fixes R-01 and R-02 (2026-11-30, at the person's request)
+
+- **R-01, photos up to 10 MB (FR3.1): plan Step 16.**
+  - New `web/src/receipt-image.ts` shrinks a receipt photo in the browser before upload: at most 2048 px on its longest side, re-encoded as JPEG at quality 0.85, then 0.7, then 0.55, until the photo is at most 3.5 MB.
+  - Why 3.5 MB: the AI's 5 MB limit applies to the base64-encoded image, which is 4/3 of the photo's size, so 3.5 MB becomes about 4.67 MB once encoded.
+  - On the server, a request body over 5 MB is refused before it is parsed, and a decoded photo over 3.5 MB is refused too. Both answer 400 with the FR3.1 message. The 10 MB FR3.1 limit is still the one the user sees.
+  - New text: `receipt.imageUnreadable`.
+- **R-02, a receipt that never starts processing (FR3.5): plan Step 17.**
+  - A receipt still `uploaded` after 2 minutes, or still `processing` after 10, becomes `failed` with reason `stuck`, and its photo is deleted. This happens both in `get()` and in the daily `cleanup()`.
+  - ReceiptPage also stops polling after 12 minutes as a safety net, and shows the FR3.5 failure view with manual entry.
+  - Change in behaviour: receipts stuck in `processing` now also have their photo deleted at once. FR3.6 allows this.
+- **Tests.** 9 new tests in `tests/web/receipt-image.test.ts`, `tests/server/api.test.ts`, `tests/server/receipts.test.ts` and `tests/web/pages.test.tsx`.
+- **Still to check:** a real 6–10 MB phone photo against the live Claude API.
+
+## Review fixes R-11 and R-12 (2026-11-30, at the person's request)
+
+- **R-11, receipt status changes overwriting each other (FR3.2, FR3.5, FR3.6): plan Step 18.**
+  - New repository method `transition(householdId, id, from, patch)`. It changes a receipt only while its status is still `from`, and returns `null` otherwise.
+    - On Postgres it is a single `update … where status = $from returning *`.
+    - In memory, the check and the write happen in one step.
+  - The stuck rule (`failStuck`), the job's claim, and its final write all use `transition`.
+    - A stuck change that does not match leaves the receipt alone and deletes nothing.
+    - A late job makes no AI call.
+    - A result that arrives after the receipt was failed as stuck is dropped: its lines are removed again. The AI usage is still recorded.
+  - Lines are written just before the `ready` change, so a poll never sees `ready` without its lines.
+  - If deleting a photo fails, the path is put back, so the daily cleanup retries it.
+- **R-12, photo orientation and location data (FR3.3, NFR8): plan Step 19.**
+  - Photos are decoded with `imageOrientation: 'from-image'`.
+  - Every photo is re-encoded through a canvas, which removes all metadata, including GPS location.
+- **Tests.**
+  - 7 new tests: a shared `transition` case for both repositories, 3 race cases for receipts, and 3 image cases. The image cases cover orientation, re-encoding small photos, rejection at the lowest quality, and the white fill under a transparent PNG.
+  - One older test was replaced: small photos are now re-encoded instead of passed through.
+- **Still open:**
+  - The `<canvas>` fallback (for browsers without `OffscreenCanvas`) and the client's 12-minute polling cutoff are untested.
+  - The Postgres `transition` runs only with `TEST_DATABASE_URL`.
+
 ## Test coverage summary
 
-After loop-back 1: `npx vitest run tests/` gives 18 files passed and 1 skipped; **69 tests passed, 3 skipped, 0 failed**. `tsc --noEmit` passes. The first-pass figures below are kept for the record.
+After the R-11 and R-12 fixes: `npx vitest run tests/` gives 19 files passed and 1 skipped; **85 tests passed, 4 skipped, 0 failed**. After R-01 and R-02 it was 78. The type check and the build pass. After loop-back 1 it was 69 passed. `tsc --noEmit` passes. The first-pass figures below are kept for the record.
 
 | Command | Result |
 |---|---|
@@ -118,7 +154,7 @@ No coverage floor applies in the poc scope with the Minimal strategy.
 
 - **`tests/server/repositories.pg.test.ts` (3 tests).** These are skipped because `TEST_DATABASE_URL` is not set. They need a disposable Supabase database, local or a branch. Plain Postgres will not work, because the migration's `storage.buckets` insert exists only on Supabase.
 - **Not covered by any automated test.** These need the real accounts and are to be checked at Build and Test:
-  - the real Supabase auth and storage adapters, and the Anthropic adapter
+  - the real Supabase auth and storage adapters, and the live Anthropic call (the adapter itself is tested with a fake SDK client)
   - the background and scheduled functions on Netlify
   - `npm run dev`'s in-process API
   - the seed and report scripts against a real database
@@ -137,7 +173,7 @@ No coverage floor applies in the poc scope with the Minimal strategy.
 
 ## Open risks for Build and Test
 
-- **Upload size.** Netlify synchronous functions accept request bodies of about 6 MB. That is below FR3.1's 10 MB, so larger photos are rejected by the platform before the app sees them. Possible fixes are downscaling the image in the browser, or uploading it directly to storage with a signed URL.
+- **Upload size.** Fixed by R-01 (Step 16). A real 6–10 MB phone photo still needs to be checked against the live API.
 - **PWA icon.** The manifest has only an SVG icon. 192 and 512 px PNG icons may be needed for installability, on iOS especially (NFR2).
 - **Background functions.** Background functions must be available on the Netlify plan in use.
 - **Supabase login errors.** How a bad-credentials error is recognised should be checked against the live project.

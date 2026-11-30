@@ -226,6 +226,22 @@ export function createPgRepositories(sql: Db): Repositories {
           returning *`;
         return first(rows, toReceipt);
       },
+      async transition(householdId, id, from, patch) {
+        // One statement: the status check and the write cannot be split by another writer (R-11).
+        // A field absent from `patch` keeps its stored value; one present (even as null) is written.
+        const setStatus = patch.status !== undefined;
+        const setPath = patch.storagePath !== undefined;
+        const setReason = patch.failureReason !== undefined;
+        const rows = await sql`
+          update receipts set
+            status = case when ${setStatus}::boolean then ${patch.status ?? null}::text else status end,
+            storage_path = case when ${setPath}::boolean then ${patch.storagePath ?? null}::text else storage_path end,
+            failure_reason = case when ${setReason}::boolean then ${patch.failureReason ?? null}::text else failure_reason end,
+            updated_at = now()
+          where id = ${id} and household_id = ${householdId} and status = ${from}
+          returning *`;
+        return first(rows, toReceipt);
+      },
       async listWithPhotoUploadedBefore(before) {
         const rows = await sql`select * from receipts where storage_path is not null and created_at < ${before}`;
         return rows.map(toReceipt);

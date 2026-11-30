@@ -20,6 +20,8 @@ Run every command from the workspace root, exactly as written.
 | Business services | `npx vitest run tests/server/inventory.test.ts tests/server/receipts.test.ts tests/server/meals.test.ts tests/server/shopping.test.ts tests/server/plans-account-report.test.ts` |
 | API and household isolation | `npx vitest run tests/server/api.test.ts tests/server/isolation.test.ts` |
 | Web components | `npx vitest run tests/web` |
+| Review fixes R-11 and R-12 (plan Steps 18 and 19) | `npx vitest run tests/server/receipts.test.ts tests/server/repositories.memory.test.ts tests/web/receipt-image.test.ts` |
+| Review fixes R-01 and R-02 (plan Steps 16 and 17) | `npx vitest run tests/web/receipt-image.test.ts tests/server/api.test.ts tests/server/receipts.test.ts tests/web/pages.test.tsx` |
 | Loop-back 1 additions (plan Step 15) | `npx vitest run tests/server/sample-items.test.ts tests/server/meals.test.ts tests/server/plans-account-report.test.ts tests/server/anthropic-ai.test.ts tests/web/pages.test.tsx` |
 
 - **Runner check.** Before the first test step, `npx vitest run tests/` must start and exit without a configuration error. It reports "no test files" until the first tests exist.
@@ -27,7 +29,7 @@ Run every command from the workspace root, exactly as written.
 
 ## Test scope (Minimal strategy)
 
-There are about 42 tests. Each one is driven by a requirement, and every component has at least one happy-path test:
+There are 85 tests that run, plus 4 Postgres tests that skip without `TEST_DATABASE_URL`. Each one is driven by a requirement, and every component has at least one happy-path test:
 
 - **shared:**
   - urgency levels and the Bucharest date (FR4.1)
@@ -64,6 +66,8 @@ There are about 42 tests. Each one is driven by a requirement, and every compone
   - a fake `AuthProvider` that maps test tokens to users
   - an in-memory `FileStorage`
   - a fake `AiProvider` that returns fixed receipt lines and meal ideas, or throws, as each test needs
+- **AI adapter.** `tests/server/anthropic-ai.test.ts` passes a fake SDK client (`{ beta: { messages: { create } } }`) through the adapter's `client` option.
+- **Images.** `tests/web/receipt-image.test.ts` stubs `createImageBitmap` and `OffscreenCanvas`.
 - **No network.** No test calls Supabase, Netlify or Anthropic. The real adapters are exercised at Build and Test against the real accounts.
 - **Time.** Tests pass explicit dates to `urgencyOf()` and use Vitest fake timers for the 7-day cleanup, the 10-minute stuck rule and the Bucharest date.
 - **Web.** Web tests mock `web/src/api.ts` with `vi.mock`, so components never reach a server.

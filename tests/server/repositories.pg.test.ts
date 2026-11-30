@@ -7,7 +7,7 @@ import { afterAll, describe, it } from 'vitest';
 import postgres from 'postgres';
 import { createPgRepositories } from '../../server/adapters/postgres/repositories.ts';
 import type { Repositories } from '../../server/ports.ts';
-import { crossHouseholdCase, householdCascadeCase, itemCrudCase } from './repository-cases.ts';
+import { crossHouseholdCase, householdCascadeCase, itemCrudCase, receiptTransitionCase } from './repository-cases.ts';
 
 const url = process.env.TEST_DATABASE_URL;
 const sql = url ? postgres(url, { max: 1 }) : null;
@@ -41,5 +41,9 @@ describe.skipIf(!url)('Postgres repositories', () => {
 
   it('cascades a household deletion to its own records only (FR8.2)', async () => {
     await inRolledBackTransaction(householdCascadeCase);
+  });
+
+  it('changes a receipt status only from the status it is still in (R-11)', async () => {
+    await inRolledBackTransaction(receiptTransitionCase);
   });
 });

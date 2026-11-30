@@ -8,7 +8,7 @@
 |---|---|
 | Type check | `npx tsc -p tsconfig.json --noEmit`: exit 0 |
 | Build | `npx vite build`: exit 0, PWA bundle in `dist/` |
-| Tests | `npx vitest run tests/`: 69 passed, 0 failed, 3 skipped |
+| Tests | `npx vitest run tests/`: 85 passed, 0 failed, 4 skipped |
 
 - **Prerequisites:** see `build-instructions.md`. Building and running the unit tests needs only Node and npm. Running the app for real needs the founder's Supabase (EU), Netlify and Anthropic accounts.
 - **History:** this is the second run. The first run (2026-11-29) found 4 requirements and several components without tests. Loop-back 1 added 20 tests (see `test-results.md` › Loop-Back Log).
@@ -22,10 +22,10 @@ The strategy is Minimal, so no integration, performance or security instruction 
 | Shared rules and schemas | 12 |
 | Repositories (in-memory) | 3 |
 | Repositories (Postgres) | 3, skipped |
-| Services, including sample-items | 25 |
+| Services, including sample-items and the stuck-receipt rule | 28 |
 | AI adapter, with a fake SDK client | 7 |
-| API and household isolation | 8 |
-| Web pages and components (in jsdom) | 14 |
+| API, upload limits and household isolation | 8 |
+| Web pages, components and photo shrinking (in jsdom) | 20 |
 
 ## Coverage expectations
 
@@ -35,7 +35,7 @@ The poc scope with the Minimal strategy sets no line-coverage floor. The Testing
 
 | Target ID | Source | Expected | Actual | Evidence | Owning Stage | Verdict |
 |---|---|---|---|---|---|---|
-| TC-SUITE-GREEN | code-generation-plan.md › Testing Contract › scope_floor | Existing test suite green | 69 passed, 0 failed, 3 skipped | `npx vitest run tests/`, exit 0 (test-results.md) | build-and-test | Met |
+| TC-SUITE-GREEN | code-generation-plan.md › Testing Contract › scope_floor | Existing test suite green | 85 passed, 0 failed, 4 skipped | `npx vitest run tests/`, exit 0 (test-results.md) | build-and-test | Met |
 | TC-TEST-PER-REQ | code-generation-plan.md › Testing Contract › strategy_volume | One verifiable test per requirement, at the narrowest effective level | Every unit-testable functional requirement has a test. FR1.2's account creation (R-07), FR8.1's menu link (R-08) and FR7.1's page text (R-09) were accepted as risk. NFR6 and NFR9 are covered by review. NFR2 and NFR3 need a deployed site or a browser (rows below) | test-results.md › Requirement-level test check | build-and-test | Met |
 | TC-HAPPY-PER-COMPONENT | code-generation-plan.md › Testing Contract › strategy_volume | At least one happy-path unit test per component | Every component has one, except the real Supabase adapters, which need credentials | test-results.md › Component happy-path check | build-and-test | Met |
 | REQ-NFR3-P95 | requirements.md › NFR3 | p95 under 2 s at the API for standard operations | Not measured | Needs a deployed API with real data. No later stage in this plan owns it | none scheduled | Unverified |
@@ -52,9 +52,9 @@ The poc scope with the Minimal strategy sets no line-coverage floor. The Testing
   - the p95 response time
   - installability in a real browser
 
-  The Code Generation findings accepted as risk still apply. The two that matter most before a pilot:
-  - **R-01:** receipt photos of 6–10 MB fail to upload.
-  - **R-02:** a receipt whose background job never starts keeps the page waiting.
+  R-01 (large photos) and R-02 (a receipt that never starts processing) were fixed on 2026-11-30, at the person's request. Still worth doing before a pilot:
+  - **R-11 and R-12 were fixed too** (status changes are now conditional; photos are upright and carry no location data). Remaining minor points: R-15 (the upload's failure path still writes the status unconditionally), R-17 (the Postgres status-change query has not been run against a real database).
+  - **Live check:** upload a real 6–10 MB phone photo against the deployed site and the live Claude API.
 
 ## Known limitations and outstanding items
 

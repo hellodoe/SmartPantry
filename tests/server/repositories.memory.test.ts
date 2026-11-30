@@ -1,6 +1,6 @@
 import { describe, it } from 'vitest';
 import { createMemoryRepositories } from '../../server/adapters/memory/repositories.ts';
-import { crossHouseholdCase, householdCascadeCase, itemCrudCase } from './repository-cases.ts';
+import { crossHouseholdCase, householdCascadeCase, itemCrudCase, receiptTransitionCase } from './repository-cases.ts';
 
 describe('in-memory repositories', () => {
   it('creates, reads, filters, updates and deletes items', async () => {
@@ -13,5 +13,9 @@ describe('in-memory repositories', () => {
 
   it('cascades a household deletion to its own records only (FR8.2)', async () => {
     await householdCascadeCase(createMemoryRepositories());
+  });
+
+  it('changes a receipt status only from the status it is still in (R-11)', async () => {
+    await receiptTransitionCase(createMemoryRepositories());
   });
 });

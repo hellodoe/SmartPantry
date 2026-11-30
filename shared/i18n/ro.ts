@@ -107,6 +107,7 @@ export const ro = {
   'receipt.upload': 'Încarcă o imagine',
   'receipt.formats': 'Formate acceptate: JPEG, PNG sau WebP, maximum 10 MB.',
   'receipt.badFormat': 'Fișierul nu este acceptat. Folosește JPEG, PNG sau WebP, maximum 10 MB.',
+  'receipt.imageUnreadable': 'Nu am putut citi imaginea. Încearcă o altă poză.',
   'receipt.status.uploaded': 'Încărcat',
   'receipt.status.processing': 'Se procesează…',
   'receipt.status.ready': 'Gata de verificat',

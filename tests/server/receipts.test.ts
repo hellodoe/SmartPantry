@@ -1,9 +1,22 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createFixture, FAKE_USAGE, JPEG_BYTES, aiFailure } from './fixtures.ts';
+import { silentLogger } from '../../server/logger.ts';
+import type { Repositories } from '../../server/ports.ts';
+import { createEventService } from '../../server/services/events.ts';
+import { createReceiptService } from '../../server/services/receipts.ts';
+import { createFixture, FAKE_USAGE, JPEG_BYTES, aiFailure, type Fixture } from './fixtures.ts';
 
 afterEach(() => {
   vi.useRealTimers();
 });
+
+/** An uploaded receipt with its photo stored, as if the background job never ran. */
+async function uploadedWithoutJob(fixture: Fixture) {
+  const { repos, storage, a } = fixture;
+  const created = await repos.receipts.create(a.actor.householdId);
+  const path = `${a.actor.householdId}/${created.id}.jpg`;
+  await storage.upload(path, JPEG_BYTES, 'image/jpeg');
+  return (await repos.receipts.update(a.actor.householdId, created.id, { storagePath: path }))!;
+}
 
 describe('receipt service', () => {
   it('stores the extracted food lines for review and adds nothing before confirmation (FR3.3, FR3.4)', async () => {
@@ -69,5 +82,149 @@ describe('receipt service', () => {
     const after = await services.receipts.get(a.actor, ready.id);
     expect(after.receipt.storagePath).toBeNull();
     expect(after.lines).toHaveLength(2);
+  });
+
+  describe('a receipt whose processing never starts (R-02, FR3.5)', () => {
+    it('reads back as failed/stuck with its photo deleted once it is older than 2 minutes', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-03-01T08:00:00Z'));
+      const fixture = await createFixture();
+      const receipt = await uploadedWithoutJob(fixture);
+      expect(fixture.storage.paths()).toEqual([receipt.storagePath]);
+
+      vi.setSystemTime(new Date('2026-03-01T08:02:01Z'));
+      const view = await fixture.services.receipts.get(fixture.a.actor, receipt.id);
+
+      expect(view.receipt).toMatchObject({ status: 'failed', failureReason: 'stuck', storagePath: null });
+      expect(fixture.storage.paths()).toEqual([]);
+      expect(fixture.ai.receiptCalls).toHaveLength(0);
+    });
+
+    it('stays uploaded, with its photo, while it is younger than 2 minutes', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-03-01T08:00:00Z'));
+      const fixture = await createFixture();
+      const receipt = await uploadedWithoutJob(fixture);
+
+      vi.setSystemTime(new Date('2026-03-01T08:01:59Z'));
+      const view = await fixture.services.receipts.get(fixture.a.actor, receipt.id);
+
+      expect(view.receipt).toMatchObject({ status: 'uploaded', failureReason: null, storagePath: receipt.storagePath });
+      expect(fixture.storage.paths()).toEqual([receipt.storagePath]);
+    });
+
+    it('is failed by the cleanup sweep, while a fresh uploaded receipt is left alone', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-03-01T08:00:00Z'));
+      const fixture = await createFixture();
+      const stale = await uploadedWithoutJob(fixture);
+      vi.setSystemTime(new Date('2026-03-01T08:02:30Z'));
+      const fresh = await uploadedWithoutJob(fixture);
+
+      vi.setSystemTime(new Date('2026-03-01T08:03:00Z'));
+      const result = await fixture.services.receipts.cleanup();
+
+      expect(result.stuckFailed).toBe(1);
+      expect(await fixture.repos.receipts.get(fixture.a.actor.householdId, stale.id)).toMatchObject({
+        status: 'failed',
+        failureReason: 'stuck',
+        storagePath: null,
+      });
+      expect(await fixture.repos.receipts.get(fixture.a.actor.householdId, fresh.id)).toMatchObject({ status: 'uploaded' });
+      expect(fixture.storage.paths()).toEqual([fresh.storagePath]);
+    });
+  });
+
+  describe('status changes only from the status that was read (R-11, FR3.2, FR3.5, FR3.6)', () => {
+    it('keeps a receipt that became ready between the stuck read and the stuck write, with its photo and lines', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-03-01T08:00:00Z'));
+      const fixture = await createFixture();
+      const { repos, storage, ai, a } = fixture;
+      // A receipt the job is processing: claimed, photo stored, lines already extracted.
+      const receipt = await uploadedWithoutJob(fixture);
+      await repos.receipts.update(a.actor.householdId, receipt.id, { status: 'processing' });
+      await repos.receiptLines.replaceForReceipt(a.actor.householdId, receipt.id, [
+        { receiptId: receipt.id, householdId: a.actor.householdId, position: 0, name: 'Lapte', quantity: 1, unit: 'l', price: 7.5, confidence: 0.9, suggestedCategory: 'dairy' },
+      ]);
+
+      // The repository hands `get()` the `processing` receipt, then the job writes `ready`
+      // before the stuck rule writes: the race R-11 describes.
+      let raced = false;
+      const racingRepos: Repositories = {
+        ...repos,
+        receipts: {
+          ...repos.receipts,
+          async get(householdId, id) {
+            const read = await repos.receipts.get(householdId, id);
+            if (!raced && read?.status === 'processing') {
+              raced = true;
+              await repos.receipts.update(householdId, id, { status: 'ready', failureReason: null });
+            }
+            return read;
+          },
+        },
+      };
+      const service = createReceiptService({
+        repos: racingRepos,
+        storage,
+        ai,
+        jobs: { processReceipt: async () => {}, generateMeals: async () => {} },
+        events: createEventService(racingRepos),
+        logger: silentLogger,
+      });
+
+      vi.setSystemTime(new Date('2026-03-01T08:11:00Z'));
+      const view = await service.get(a.actor, receipt.id);
+
+      expect(raced).toBe(true);
+      expect(view.receipt).toMatchObject({ status: 'ready', failureReason: null, storagePath: receipt.storagePath });
+      expect(view.lines.map((line) => line.name)).toEqual(['Lapte']);
+      expect(storage.paths()).toEqual([receipt.storagePath]);
+    });
+
+    it('makes no AI call and leaves the receipt failed when a late job arrives after the stuck rule', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-03-01T08:00:00Z'));
+      const fixture = await createFixture();
+      const receipt = await uploadedWithoutJob(fixture);
+      vi.setSystemTime(new Date('2026-03-01T08:02:01Z'));
+      expect((await fixture.services.receipts.get(fixture.a.actor, receipt.id)).receipt).toMatchObject({ status: 'failed', failureReason: 'stuck' });
+
+      await fixture.services.receipts.process({ receiptId: receipt.id, householdId: fixture.a.actor.householdId });
+
+      expect(fixture.ai.receiptCalls).toHaveLength(0);
+      expect(await fixture.repos.receipts.get(fixture.a.actor.householdId, receipt.id)).toMatchObject({
+        status: 'failed',
+        failureReason: 'stuck',
+        storagePath: null,
+      });
+      expect(await fixture.repos.receiptLines.listForReceipt(fixture.a.actor.householdId, receipt.id)).toEqual([]);
+    });
+
+    it('does not turn a receipt failed as stuck during the AI call into ready, and writes no lines', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-03-01T08:00:00Z'));
+      const fixture = await createFixture();
+      const { ai, a, repos, services, storage } = fixture;
+      const receipt = await uploadedWithoutJob(fixture);
+
+      // While the AI is reading, 11 minutes pass and the user's poll fails the receipt as stuck.
+      const readReceipt = ai.readReceipt.bind(ai);
+      ai.readReceipt = async (image) => {
+        vi.setSystemTime(new Date('2026-03-01T08:11:00Z'));
+        expect((await services.receipts.get(a.actor, receipt.id)).receipt).toMatchObject({ status: 'failed', failureReason: 'stuck' });
+        return readReceipt(image);
+      };
+
+      await services.receipts.process({ receiptId: receipt.id, householdId: a.actor.householdId });
+
+      expect(ai.receiptCalls).toHaveLength(1);
+      expect(await repos.receipts.get(a.actor.householdId, receipt.id)).toMatchObject({ status: 'failed', failureReason: 'stuck', storagePath: null });
+      expect(await repos.receiptLines.listForReceipt(a.actor.householdId, receipt.id)).toEqual([]);
+      expect(storage.paths()).toEqual([]);
+      // The call was paid for, so its usage is still recorded (NFR11).
+      expect(await repos.aiUsage.listForHousehold(a.actor.householdId)).toMatchObject([{ purpose: 'receipt', inputTokens: FAKE_USAGE.inputTokens }]);
+    });
   });
 });

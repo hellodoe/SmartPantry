@@ -49,6 +49,17 @@ export type ReceiptFailureReason = (typeof RECEIPT_FAILURE_REASONS)[number];
 export const RECEIPT_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
 export type ReceiptMimeType = (typeof RECEIPT_MIME_TYPES)[number];
 export const RECEIPT_MAX_BYTES = 10 * 1024 * 1024;
+/**
+ * Review R-01: the browser shrinks a receipt photo to these limits before upload, so it
+ * fits the synchronous function's body limit (about 6 MB) and the AI image limit. The AI
+ * limit (5 MB) applies to the base64-encoded image, which is 4/3 of the photo's size, so the
+ * photo itself must stay under 3.5 MB (about 4.67 MB once encoded). The request body may be
+ * somewhat larger than the photo (multipart framing, or base64 in a JSON body), so it gets
+ * its own limit, still under the platform's. FR3.1's 10 MB stays the limit the user sees.
+ */
+export const RECEIPT_UPLOAD_MAX_EDGE_PX = 2048;
+export const RECEIPT_UPLOAD_MAX_BYTES = 3.5 * 1024 * 1024;
+export const RECEIPT_UPLOAD_MAX_BODY_BYTES = 5 * 1024 * 1024;
 
 /** FR5.1: meal request choices. */
 export const MEAL_SERVINGS_MIN = 1;
@@ -112,6 +123,11 @@ export const APP_TIME_ZONE = 'Europe/Bucharest';
 
 /** R-07: a receipt still processing after this long is failed. */
 export const RECEIPT_STUCK_MS = 10 * 60 * 1000;
+/**
+ * Review R-02: a receipt still `uploaded` after this long was never claimed by the
+ * background job and will not be, so it is failed as `stuck` too.
+ */
+export const RECEIPT_NOT_STARTED_MS = 2 * 60 * 1000;
 /** FR3.6: photos are deleted after this long at the latest. */
 export const RECEIPT_PHOTO_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 

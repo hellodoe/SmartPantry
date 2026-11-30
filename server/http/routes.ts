@@ -3,6 +3,7 @@
  * service with the authenticated actor; ids in paths are checked against the actor's
  * household inside the services and repositories (FR1.3, NFR4).
  */
+import { RECEIPT_UPLOAD_MAX_BODY_BYTES, RECEIPT_UPLOAD_MAX_BYTES } from '../../shared/domain.ts';
 import { t } from '../../shared/i18n/ro.ts';
 import {
   addMissingSchema,
@@ -75,22 +76,52 @@ const logout: Handler = async (ctx) => {
 
 // --- Receipt upload body (FR3.1) --------------------------------------------
 
+/**
+ * Review R-01: the web app shrinks photos to at most `RECEIPT_UPLOAD_MAX_BYTES` before
+ * upload. A body over `RECEIPT_UPLOAD_MAX_BODY_BYTES` (a client that skips that step) is
+ * rejected with the FR3.1 message before it is parsed; the decoded photo is then checked
+ * against `RECEIPT_UPLOAD_MAX_BYTES`, so it never fails later at the AI image limit.
+ */
+const receiptTooLarge = (field: 'file' | 'data') => new ValidationError({ [field]: t('receipt.badFormat') });
+
+async function readReceiptBody(ctx: RequestContext, field: 'file' | 'data'): Promise<ArrayBuffer> {
+  const declared = Number(ctx.request.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > RECEIPT_UPLOAD_MAX_BODY_BYTES) throw receiptTooLarge(field);
+  const raw = await ctx.request.arrayBuffer();
+  if (raw.byteLength > RECEIPT_UPLOAD_MAX_BODY_BYTES) throw receiptTooLarge(field);
+  return raw;
+}
+
+function checkPhotoSize(bytes: Uint8Array, field: 'file' | 'data'): Uint8Array {
+  if (bytes.byteLength > RECEIPT_UPLOAD_MAX_BYTES) throw receiptTooLarge(field);
+  return bytes;
+}
+
 async function readReceiptFile(ctx: RequestContext): Promise<{ mediaType: string; bytes: Uint8Array }> {
   const contentType = ctx.request.headers.get('content-type') ?? '';
   if (contentType.startsWith('multipart/form-data')) {
+    const raw = await readReceiptBody(ctx, 'file');
     let file: FormDataEntryValue | null;
     try {
-      file = (await ctx.request.formData()).get('file');
+      file = (await new Response(raw, { headers: { 'content-type': contentType } }).formData()).get('file');
     } catch {
       throw new ValidationError({ file: t('validation.receiptType') });
     }
     if (!file || typeof file === 'string') throw new ValidationError({ file: t('validation.required') });
-    return { mediaType: file.type, bytes: new Uint8Array(await file.arrayBuffer()) };
+    return { mediaType: file.type, bytes: checkPhotoSize(new Uint8Array(await file.arrayBuffer()), 'file') };
   }
-  const body = await ctx.body(receiptUploadBodySchema);
+  const raw = await readReceiptBody(ctx, 'data');
+  let parsed: unknown;
+  try {
+    const text = new TextDecoder().decode(raw);
+    parsed = text.length === 0 ? {} : JSON.parse(text);
+  } catch {
+    throw new ValidationError({ _: t('validation.invalid') });
+  }
+  const body = validate(receiptUploadBodySchema, parsed);
   const data = body.data.replace(/^data:[^;]+;base64,/, '').replace(/\s/g, '');
   if (!BASE64.test(data)) throw new ValidationError({ data: t('validation.receiptType') });
-  return { mediaType: body.mediaType, bytes: new Uint8Array(Buffer.from(data, 'base64')) };
+  return { mediaType: body.mediaType, bytes: checkPhotoSize(new Uint8Array(Buffer.from(data, 'base64')), 'data') };
 }
 
 // --- Route table -----------------------------------------------------------

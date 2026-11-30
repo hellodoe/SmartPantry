@@ -5,18 +5,21 @@
  */
 import { useEffect, useState, type ChangeEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
-import { RECEIPT_MAX_BYTES, RECEIPT_MIME_TYPES } from '../../../shared/domain.ts';
+import { RECEIPT_MIME_TYPES } from '../../../shared/domain.ts';
 import type { Receipt, ReceiptLine } from '../../../shared/types.ts';
 import { api } from '../api.ts';
 import { FieldError } from '../components/FieldError.tsx';
 import { ReceiptReview } from '../components/ReceiptReview.tsx';
 import { receiptFailureLabel, receiptStatusLabel, t } from '../i18n.ts';
+import { prepareReceiptImage } from '../receipt-image.ts';
 
 const POLL_MS = 2000;
-
-function isAccepted(file: File): boolean {
-  return (RECEIPT_MIME_TYPES as readonly string[]).includes(file.type) && file.size <= RECEIPT_MAX_BYTES;
-}
+/**
+ * R-02 safety net: stop polling a receipt that is still `uploaded` or `processing` after
+ * this long and show the FR3.5 failure view. The server fails such a receipt after 2
+ * minutes (not started) or 10 minutes (processing), so the poll normally ends sooner.
+ */
+export const RECEIPT_POLL_LIMIT_MS = 12 * 60 * 1000;
 
 function UploadForm() {
   const navigate = useNavigate();
@@ -27,14 +30,12 @@ function UploadForm() {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
-    if (!isAccepted(file)) {
-      setError(t('receipt.badFormat'));
-      return;
-    }
     setBusy(true);
     setError(undefined);
     try {
-      const receipt = await api.uploadReceipt(file);
+      // R-01: format and size check (FR3.1), then shrink to the upload limits.
+      const upload = await prepareReceiptImage(file);
+      const receipt = await api.uploadReceipt(upload);
       navigate(`/receipt/${receipt.id}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : t('errors.generic'));
@@ -73,13 +74,20 @@ function ReceiptStatus({ id }: { id: string }) {
   useEffect(() => {
     let active = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const startedAt = Date.now();
     async function poll() {
       try {
         const view = await api.getReceipt(id);
         if (!active) return;
-        setReceipt(view.receipt);
         setLines(view.lines);
-        if (view.receipt.status === 'uploaded' || view.receipt.status === 'processing') timer = setTimeout(poll, POLL_MS);
+        const pending = view.receipt.status === 'uploaded' || view.receipt.status === 'processing';
+        if (pending && Date.now() - startedAt >= RECEIPT_POLL_LIMIT_MS) {
+          // R-02 safety net: stop polling and show the FR3.5 failure view with manual entry.
+          setReceipt({ ...view.receipt, status: 'failed', failureReason: 'stuck' });
+          return;
+        }
+        setReceipt(view.receipt);
+        if (pending) timer = setTimeout(poll, POLL_MS);
       } catch (err) {
         if (active) setError(err instanceof Error ? err.message : t('errors.generic'));
       }

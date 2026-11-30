@@ -97,6 +97,27 @@ describe('ReceiptPage (FR3.2)', () => {
     expect(api.getReceipt).toHaveBeenCalledWith('r1');
     expect(screen.getAllByTestId('receipt-line-row')).toHaveLength(2);
   });
+
+  it('shows the FR3.5 failure view with manual entry when the poll returns a stuck receipt (R-02)', async () => {
+    const receipt: Receipt = {
+      id: 'r2',
+      householdId: 'hh',
+      status: 'failed',
+      storagePath: null,
+      failureReason: 'stuck',
+      createdAt: NOW,
+      updatedAt: NOW,
+    };
+    vi.mocked(api.getReceipt).mockResolvedValue({ receipt, lines: [] });
+    renderAt('/receipt/r2', '/receipt/:id', <ReceiptPage />);
+
+    const label = await screen.findByTestId('receipt-status-label');
+    expect(label).toHaveAttribute('data-status', 'failed');
+    expect(screen.getByText(t('receipt.failure.stuck'))).toBeInTheDocument();
+    expect(screen.getByTestId('receipt-manual-entry-link')).toHaveAttribute('href', '/inventory?add=1');
+    expect(screen.queryByText(t('receipt.canLeave'))).not.toBeInTheDocument();
+    expect(api.getReceipt).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('MealsPage (FR5.3, FR5.5)', () => {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { RECEIPT_UPLOAD_MAX_BODY_BYTES, RECEIPT_UPLOAD_MAX_BYTES } from '../../shared/domain.ts';
 import { t } from '../../shared/i18n/ro.ts';
-import { createFixture } from './fixtures.ts';
+import { createFixture, JPEG_BYTES } from './fixtures.ts';
 import { buildApp } from './http-helpers.ts';
 
 describe('API', () => {
@@ -48,6 +49,36 @@ describe('API', () => {
       quantity: t('validation.quantityPositive'),
       unit: t('validation.unit'),
     });
+  });
+
+  it('rejects a receipt body over 5 MB, or a photo over 3.5 MB, with the FR3.1 message before storing anything (R-01)', async () => {
+    const fixture = await createFixture();
+    const api = buildApp(fixture);
+
+    // A body over the body limit is refused before it is parsed.
+    const hugeBody = 'A'.repeat(RECEIPT_UPLOAD_MAX_BODY_BYTES + 4);
+    const response = await api.call('POST', '/api/receipts', { token: fixture.a.token, body: { mediaType: 'image/jpeg', data: hugeBody } });
+    expect(response.status).toBe(400);
+    expect(response.body.fields).toEqual({ data: t('receipt.badFormat') });
+
+    // A body under the body limit whose decoded photo is over the photo limit
+    // (it would fail at the AI's 5 MB base64 image limit) is refused too.
+    const bigPhoto = Buffer.alloc(RECEIPT_UPLOAD_MAX_BYTES + 1024, 0xff).toString('base64');
+    expect(bigPhoto.length).toBeLessThan(RECEIPT_UPLOAD_MAX_BODY_BYTES);
+    const tooBig = await api.call('POST', '/api/receipts', { token: fixture.a.token, body: { mediaType: 'image/jpeg', data: bigPhoto } });
+    expect(tooBig.status).toBe(400);
+    expect(tooBig.body.fields).toEqual({ data: t('receipt.badFormat') });
+
+    expect(fixture.storage.paths()).toEqual([]);
+    expect(fixture.ai.receiptCalls).toHaveLength(0);
+
+    // A photo within the limit still goes through the same path.
+    const small = await api.call('POST', '/api/receipts', {
+      token: fixture.a.token,
+      body: { mediaType: 'image/jpeg', data: Buffer.from(JPEG_BYTES).toString('base64') },
+    });
+    expect(small.status).toBe(201);
+    expect(fixture.storage.paths()).toHaveLength(1);
   });
 
   it('turns an unexpected error into a Romanian message with a request id and no stack trace (NFR10)', async () => {

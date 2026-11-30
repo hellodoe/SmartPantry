@@ -4,7 +4,7 @@
 
 - Builds: the Smart Pantry core loop. It has a Romanian React PWA, a TypeScript API on Netlify Functions, a Supabase Postgres schema with private EU storage, Claude receipt reading and meal ideas behind adapters, a seed script and a pilot report script.
 - Touches: `package.json`, `web/`, `server/`, `shared/`, `netlify/functions/`, `supabase/migrations/0001_init.sql`, `scripts/`, `tests/`, `netlify.toml`, `.env.example`, `.gitignore` (a new block is appended).
-- Tests: about 60 Vitest tests. They are unit tests for the schemas, rules and services, API tests with the household-isolation suite, and component tests. Step 15 adds about 10–12 tests after Build and Test loop-back 1. A Postgres repository suite is also written; it runs only when `TEST_DATABASE_URL` is set.
+- Tests: about 60 Vitest tests. They are unit tests for the schemas, rules and services, API tests with the household-isolation suite, and component tests. Step 15 adds about 10–12 tests after Build and Test loop-back 1. Steps 16–17 fix review findings R-01 (the photo size) and R-02 (a receipt that never starts processing), at the person's request, and add about 9 tests. Steps 18–19 fix R-11 (status changes overwriting each other) and R-12 (photo orientation and location data), at the person's request. A Postgres repository suite is also written; it runs only when `TEST_DATABASE_URL` is set.
 
 ## Inputs
 
@@ -334,6 +334,80 @@ The traceability IDs come from `requirements.md`.
       - the request carries only the image and the instruction text
     - `tests/web/pages.test.tsx`: one render test each for UseSoon, Receipt, Meals, Shopping, Account and Privacy, with the API mocked. The Privacy case checks FR8.1's content: what is stored, what is sent to the AI provider, photo deletion and how to delete the account.
   - Run `npx vitest run tests/server/sample-items.test.ts tests/server/meals.test.ts tests/server/plans-account-report.test.ts tests/server/anthropic-ai.test.ts tests/web/pages.test.tsx`, then the full `npx vitest run tests/`.
+
+- [x] **Step 16 — Receipt photos up to 10 MB reach the server under the platform limit (review finding R-01)** (FR3.1, NFR8)
+  - **Problem.** FR3.1 accepts photos up to 10 MB. The synchronous `api` function accepts request bodies of only about 6 MB, and the Claude API accepts images of at most 5 MB. A 6–10 MB phone photo therefore fails before the app sees it.
+  - **Fix: shrink the photo in the browser before upload.** This keeps the single `/api` access path (NFR6), and it also lowers the image tokens per receipt.
+    - New `web/src/receipt-image.ts`, exporting `prepareReceiptImage(file)`:
+      - A file that is not JPEG, PNG or WebP, or is over `RECEIPT_MAX_BYTES`, is rejected with the existing Romanian "accepted formats" message (FR3.1). This check happens before any processing.
+      - Otherwise the image is decoded with `createImageBitmap`. It is scaled so its longest side is at most `RECEIPT_UPLOAD_MAX_EDGE_PX` (2048), never upscaled. It is re-encoded as JPEG at quality 0.85 through a canvas (`OffscreenCanvas` when available, otherwise a `<canvas>` element).
+      - If the result is still over `RECEIPT_UPLOAD_MAX_BYTES` (3.5 MB, so the base64 image stays under the AI's 5 MB limit), the step is repeated at quality 0.7 and then 0.55. If it is still too large after that, the upload is rejected with the same message.
+      - A file that is already at most 3.5 MB and at most 2048 px is sent unchanged.
+      - The function returns a `File` with an accurate `type`.
+      - If decoding fails, the Romanian "could not read the image" message is shown. Add that key to `shared/i18n/ro.ts`.
+    - Add `RECEIPT_UPLOAD_MAX_EDGE_PX` and `RECEIPT_UPLOAD_MAX_BYTES` to `shared/domain.ts`.
+    - **ReceiptPage** calls `prepareReceiptImage` before `api.uploadReceipt`, and shows its errors through the existing `FieldError`.
+    - **Server side,** `readReceiptFile` rejects a body over `RECEIPT_UPLOAD_MAX_BODY_BYTES` (5 MB) before parsing, and a decoded photo over `RECEIPT_UPLOAD_MAX_BYTES`, with the FR3.1 message (400). This happens before parsing, as a guard for clients that skip the browser step. FR3.1's 10 MB stays the limit the user sees.
+  - **Tests**, written after implementing:
+    - `tests/web/receipt-image.test.ts`, in jsdom, with `createImageBitmap` and canvas stubbed:
+      - a 9 MB JPEG comes out at most 3.5 MB and at most 2048 px
+      - a small file is sent unchanged
+      - a GIF, or a file over 10 MB, is rejected with the formats message
+      - a decode failure gives the "could not read" error
+    - One case in `tests/server/api.test.ts`: a receipt body over 5 MB, and a photo over 3.5 MB in a smaller body, get 400 with the FR3.1 message.
+  - Run `npx vitest run tests/web/receipt-image.test.ts tests/server/api.test.ts`.
+
+- [x] **Step 17 — A receipt whose processing never starts ends in a failure the user can act on (review finding R-02)** (FR3.5)
+  - **Problem.** The 10-minute stuck rule only covers `processing`. A receipt left in `uploaded` stays there for ever if the background job never starts. That happens with a missing env var, a DB error before the status change, or background functions not available on the plan. ReceiptPage then polls without end.
+  - **Fix.**
+    - Add `RECEIPT_NOT_STARTED_MS = 2 * 60 * 1000` to `shared/domain.ts`. A background job that has not claimed a receipt within 2 minutes is not going to.
+    - In `server/services/receipts.ts`:
+      - `get()` marks a receipt `failed`, with reason `stuck`, when it is `uploaded` and older than `RECEIPT_NOT_STARTED_MS`, as well as when it is `processing` and older than `RECEIPT_STUCK_MS`. It deletes the photo the same way the existing stuck path does.
+      - `cleanup()` does the same for both statuses, using `listInStatusCreatedBefore('uploaded', …)` alongside the existing `processing` query.
+      - The existing FR3.5 Romanian message and manual-entry offer appear unchanged.
+    - **ReceiptPage stops polling after 12 minutes,** as a safety net, and shows the FR3.5 failure view with manual entry. With the server rule, the poll normally ends at about 2 minutes.
+  - **Tests**, written after implementing:
+    - In `tests/server/receipts.test.ts`, with fake timers:
+      - an `uploaded` receipt older than 2 minutes reads back as `failed`/`stuck`, and its photo is deleted
+      - an `uploaded` receipt younger than 2 minutes stays `uploaded`
+      - `cleanup()` fails a stale `uploaded` receipt
+    - One case in `tests/web/pages.test.tsx`: the Receipt page shows the failure view and the manual-entry link when the poll returns `failed`.
+  - Run `npx vitest run tests/server/receipts.test.ts tests/web/pages.test.tsx`, then the full `npx vitest run tests/`.
+
+- [x] **Step 18 — Receipt status changes only from the status that was read (review finding R-11)** (FR3.2, FR3.5, FR3.6)
+  - **Problem.** Status changes read the receipt and then write it unconditionally. So `get()`'s stuck rule can overwrite a `ready` just written by the job, deleting the photo and losing a good extraction. In the other direction, a job that claims a receipt late can turn a receipt the user already saw as failed into `ready`.
+  - **Fix: a conditional status change.**
+    - Add `transition(householdId, id, from: ReceiptStatus, patch): Promise<Receipt | null>` to `ReceiptRepository` in `server/ports.ts`. It applies `patch` only while the stored status is still `from`, and returns the updated receipt, or `null` when the status no longer matches or the receipt does not exist.
+      - **Postgres:** a single `update receipts set … where id = $id and household_id = $hh and status = $from returning *`. This adds no schema change and no data-model element.
+      - **In-memory:** the same rule, checked and written in one step.
+    - **`failStuck(receipt)`** uses `transition(…, receipt.status, { status: 'failed', failureReason: 'stuck', storagePath: null })`. It deletes the photo only when the transition matched a row. When it returns `null`, `get()` re-reads the receipt and returns the current state.
+    - **`process(job)`:**
+      - It claims the receipt with `transition(…, 'uploaded', { status: 'processing' })`, and stops (logged at `warn`, no AI call) when the claim returns `null`.
+      - Its final write uses `transition(…, 'processing', …)`, for both `ready` (with lines) and `failed`. When that returns `null`, the receipt was failed as stuck in the meantime: the job does not write receipt lines, and logs at `warn`. Receipt lines are written just before the `ready` transition, so a poll never sees `ready` without lines. If that transition does not match, the lines are removed again, keeping the "lines exist only for a ready receipt" invariant.
+      - The AI usage is still recorded (the money was spent).
+    - **`cleanup()`** uses the same `failStuck`.
+  - **Tests**, written after implementing:
+    - `tests/server/receipts.test.ts`:
+      - A receipt that becomes `ready` between `get()`'s read and its stuck write stays `ready`, and keeps its photo and lines. Simulate this by making the repository's status change after the read, for example with a wrapped in-memory repository.
+      - A late `process()` on a receipt already failed as stuck makes no AI call, and leaves it `failed`.
+      - If a receipt is failed as stuck while the AI call is in progress, `process()`'s final write does not turn it `ready` and writes no lines.
+    - `tests/server/repositories.memory.test.ts`: `transition` applies the patch only from the matching status. The same case goes in `repositories.pg.test.ts`, which still skips without `TEST_DATABASE_URL`.
+  - Run `npx vitest run tests/server/receipts.test.ts tests/server/repositories.memory.test.ts`.
+
+- [x] **Step 19 — Upright photos with no location data reach the AI (review finding R-12)** (FR3.3, NFR8)
+  - **Problem.**
+    - `createImageBitmap(file)` is called without `imageOrientation`, so an older browser can send a sideways receipt.
+    - Small photos are sent unchanged, with their EXIF data, which can include GPS location. That weakens NFR8 ("only the receipt image is sent").
+  - **Fix**, in `web/src/receipt-image.ts`:
+    - Decode with `createImageBitmap(file, { imageOrientation: 'from-image' })`.
+    - Always re-encode through the canvas, which drops all metadata: remove the pass-through for small photos. Re-encode at quality 0.85, then 0.7, then 0.55, never upscale, and keep the 2048 px and 3.5 MB limits.
+    - Update the doc comment: the limit is 3.5 MB, and the photo is always re-encoded. Also fix the "4 MB" wording in `tests/web/receipt-image.test.ts` (review finding R-14).
+  - **Tests**, written after implementing, in `tests/web/receipt-image.test.ts`:
+    - the stub asserts `createImageBitmap` receives `{ imageOrientation: 'from-image' }`
+    - a small 1200×1600 photo is now re-encoded to `image/jpeg` at the same size, not passed through
+    - a photo still over 3.5 MB at quality 0.55 is rejected with the formats message (closes part of R-13)
+    - a transparent PNG gets a white fill before it is drawn (closes part of R-13)
+  - Run `npx vitest run tests/web/receipt-image.test.ts`, then the full `npx vitest run tests/`, `npx tsc -p tsconfig.json --noEmit` and `npx vite build`.
 
 ## Requirement to step map
 

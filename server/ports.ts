@@ -70,6 +70,12 @@ export interface ReceiptRepository {
   create(householdId: string): Promise<Receipt>;
   get(householdId: string, id: string): Promise<Receipt | null>;
   update(householdId: string, id: string, patch: ReceiptPatch): Promise<Receipt | null>;
+  /**
+   * Conditional status change (review R-11): applies `patch` only while the stored status
+   * is still `from`, checked and written in one step. Returns the updated receipt, or null
+   * when the status no longer matches or the receipt does not exist in this household.
+   */
+  transition(householdId: string, id: string, from: ReceiptStatus, patch: ReceiptPatch): Promise<Receipt | null>;
   /** System sweep (FR3.6): receipts that still hold a photo and were uploaded before `before`. */
   listWithPhotoUploadedBefore(before: string): Promise<Receipt[]>;
   /** System sweep (R-07): receipts in `status` created before `before`. */

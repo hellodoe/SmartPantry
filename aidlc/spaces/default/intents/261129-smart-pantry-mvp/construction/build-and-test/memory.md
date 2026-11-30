@@ -18,3 +18,4 @@
 <!-- example: 2026-05-29T10:14:32Z — confirm the retention window with compliance before the next stage hardens the schema -->
 
 - 2026-11-30 (Deviation) Second run after loop-back 1: 69 passed and 3 skipped; TC-TEST-PER-REQ and TC-HAPPY-PER-COMPONENT are now Met. NFR3 p95 is still Unverified, and no fix exists here. Rung 4, no-fix variant: the person chose "Accept failure".
+- 2026-11-30 (Interpretation) Re-run after the R-01/R-02 fixes: 78 passed and 3 skipped. NFR3 stays Unverified, as the person already accepted, so the failure question was not asked again.
