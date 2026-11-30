@@ -170,6 +170,9 @@ export function createMemoryRepositories(): Repositories {
       async listInStatusCreatedBefore(status, before) {
         return [...db.receipts.values()].filter((r) => r.status === status && r.createdAt < before).map(copy);
       },
+      async listFailedWithPhoto() {
+        return [...db.receipts.values()].filter((r) => r.status === 'failed' && r.storagePath !== null).map(copy);
+      },
     },
 
     receiptLines: {

@@ -250,6 +250,11 @@ export function createPgRepositories(sql: Db): Repositories {
         const rows = await sql`select * from receipts where status = ${status} and created_at < ${before}`;
         return rows.map(toReceipt);
       },
+      async listFailedWithPhoto() {
+        // R-19: filtered in SQL. No index serves it, so this scans `receipts` once a day; fine at pilot volume.
+        const rows = await sql`select * from receipts where status = 'failed' and storage_path is not null`;
+        return rows.map(toReceipt);
+      },
     },
 
     receiptLines: {

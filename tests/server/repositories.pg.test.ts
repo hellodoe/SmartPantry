@@ -7,7 +7,13 @@ import { afterAll, describe, it } from 'vitest';
 import postgres from 'postgres';
 import { createPgRepositories } from '../../server/adapters/postgres/repositories.ts';
 import type { Repositories } from '../../server/ports.ts';
-import { crossHouseholdCase, householdCascadeCase, itemCrudCase, receiptTransitionCase } from './repository-cases.ts';
+import {
+  crossHouseholdCase,
+  failedWithPhotoCase,
+  householdCascadeCase,
+  itemCrudCase,
+  receiptTransitionCase,
+} from './repository-cases.ts';
 
 const url = process.env.TEST_DATABASE_URL;
 const sql = url ? postgres(url, { max: 1 }) : null;
@@ -45,5 +51,9 @@ describe.skipIf(!url)('Postgres repositories', () => {
 
   it('changes a receipt status only from the status it is still in (R-11)', async () => {
     await inRolledBackTransaction(receiptTransitionCase);
+  });
+
+  it('lists only failed receipts that still hold a photo (R-19)', async () => {
+    await inRolledBackTransaction(failedWithPhotoCase);
   });
 });

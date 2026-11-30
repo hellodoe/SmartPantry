@@ -4,7 +4,7 @@
 
 - Builds: the Smart Pantry core loop. It has a Romanian React PWA, a TypeScript API on Netlify Functions, a Supabase Postgres schema with private EU storage, Claude receipt reading and meal ideas behind adapters, a seed script and a pilot report script.
 - Touches: `package.json`, `web/`, `server/`, `shared/`, `netlify/functions/`, `supabase/migrations/0001_init.sql`, `scripts/`, `tests/`, `netlify.toml`, `.env.example`, `.gitignore` (a new block is appended).
-- Tests: about 60 Vitest tests. They are unit tests for the schemas, rules and services, API tests with the household-isolation suite, and component tests. Step 15 adds about 10–12 tests after Build and Test loop-back 1. Steps 16–17 fix review findings R-01 (the photo size) and R-02 (a receipt that never starts processing), at the person's request, and add about 9 tests. Steps 18–19 fix R-11 (status changes overwriting each other) and R-12 (photo orientation and location data), at the person's request. Steps 20–21 fix R-15 and R-16, at the person's request. A Postgres repository suite is also written; it runs only when `TEST_DATABASE_URL` is set.
+- Tests: about 60 Vitest tests. They are unit tests for the schemas, rules and services, API tests with the household-isolation suite, and component tests. Step 15 adds about 10–12 tests after Build and Test loop-back 1. Steps 16–17 fix review findings R-01 (the photo size) and R-02 (a receipt that never starts processing), at the person's request, and add about 9 tests. Steps 18–19 fix R-11 (status changes overwriting each other) and R-12 (photo orientation and location data), at the person's request. Steps 20–21 fix R-15 and R-16, and Steps 22–23 fix R-18 and R-19, at the person's request. A Postgres repository suite is also written; it runs only when `TEST_DATABASE_URL` is set.
 
 ## Inputs
 
@@ -431,6 +431,32 @@ The traceability IDs come from `requirements.md`.
     - The next `cleanup()` with working storage deletes that photo the same day and clears the path.
     - `cleanup()` does not touch the photo of a `ready` receipt younger than 7 days.
   - Run `npx vitest run tests/server/receipts.test.ts`, then the full `npx vitest run tests/`, `npx tsc -p tsconfig.json --noEmit` and `npx vite build`.
+
+- [x] **Step 22 — Failed receipts' photos are deleted at the next daily cleanup, stated and tested (review finding R-18)** (FR3.6, NFR8)
+  - **Problem.** The cleanup loop added in Step 21 deletes the photo of every `failed` receipt, including receipts the job failed (`extraction_failed`, `no_food_lines`). Those photos used to wait for the 7-day sweep. The code comment says only failed deletions are retried, and neither the plan nor any test covers the wider behaviour.
+  - **Decision: keep the behaviour.**
+    - FR3.6 says photos are deleted after confirmation, after discard, or after 7 days, "whichever comes first". A failed receipt cannot be confirmed, and the app has no re-scan path, so its photo has no further use.
+    - Deleting it at the next daily run keeps personal data for less time.
+  - **Fix**, in `server/services/receipts.ts`:
+    - Correct the comment on the cleanup loop. It now says: every `failed` receipt that still holds a photo has it deleted at the next daily run. That covers a deletion that failed earlier, and a receipt the job failed.
+  - **Test**, written after implementing, in `tests/server/receipts.test.ts`:
+    - A receipt the job failed with `no_food_lines`, one day old, keeps its photo until `cleanup()` runs.
+    - `cleanup()` then deletes the photo, clears `storagePath`, and counts it in `photosDeleted`.
+  - Run `npx vitest run tests/server/receipts.test.ts`.
+
+- [x] **Step 23 — The daily cleanup reads only failed receipts that still hold a photo (review finding R-19)** (FR3.6, NFR3)
+  - **Problem.** The loop calls `listInStatusCreatedBefore('failed', now)`, which reads every failed receipt ever stored, and only then filters on `storagePath` in code. `failed` is a final status, so the daily cost keeps growing.
+  - **Fix: filter in the database.**
+    - Add `listFailedWithPhoto(): Promise<Receipt[]>` to `ReceiptRepository` in `server/ports.ts`.
+      - **Postgres:** `select * from receipts where status = 'failed' and storage_path is not null`.
+      - **In-memory:** the same filter.
+    - `cleanup()` uses the new method, and the code filter is removed.
+    - This adds a repository method only: no schema change and no new index.
+    - **Known limit:** with no index, Postgres still scans the `receipts` table once a day. A pilot of 5–10 households has at most a few thousand rows, so the cost is negligible. A partial index on `(status) where storage_path is not null` can be added in a later migration if the table grows.
+  - **Tests**, written after implementing:
+    - A shared repository case in `tests/server/repository-cases.ts`, run in `repositories.memory.test.ts` and `repositories.pg.test.ts` (the latter skips without `TEST_DATABASE_URL`). With a failed receipt with a photo, a failed receipt without one, and a `ready` receipt with one, only the first is returned.
+    - The existing cleanup tests stay green.
+  - Run `npx vitest run tests/server/receipts.test.ts tests/server/repositories.memory.test.ts`, then the full `npx vitest run tests/`, `npx tsc -p tsconfig.json --noEmit` and `npx vite build`.
 
 ## Requirement to step map
 

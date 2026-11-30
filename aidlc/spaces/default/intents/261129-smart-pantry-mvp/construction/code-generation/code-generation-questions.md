@@ -15,8 +15,8 @@ Built without asking: plan approval is off for this piece of work (from scope po
 Full plan: aidlc/spaces/default/intents/261129-smart-pantry-mvp/construction/code-generation/code-generation-plan.md
 Test instructions: aidlc/spaces/default/intents/261129-smart-pantry-mvp/construction/code-generation/unit-test-instructions.md
 
-[Approval Fingerprint]: sha256:v3:91d9e6427a5b3d96a9af3b31663001cca8044b6effe50db8c30dd0696b6e430c
-[Planned Source]: d6d32d68ec903d2f1003dc9491bdf0bbe0761fa5161158e5566a92262091d0b4
+[Approval Fingerprint]: sha256:v3:81081baf275fb56871ea5570d1782a5be6a550c12f46b90bd83fb037ea847eb4
+[Planned Source]: 1d2725383e0e3384b6241788bfcb08442ddc380cc0ec6a56e24e4e45ec460b39
 
 
 [Answer]: Plan approval off

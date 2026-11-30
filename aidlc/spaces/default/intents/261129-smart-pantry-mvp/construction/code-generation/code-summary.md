@@ -139,9 +139,22 @@ All application code is at the workspace root. The record directory only receive
   - Tests now cover a failed deletion during the stuck rule, the retry the next day, and a retry that fails again.
 - **Tests.** 6 new tests in `tests/server/receipts.test.ts`.
 
+## Review fixes R-18 and R-19 (2026-11-30, at the person's request)
+
+- **R-18: plan Step 22.**
+  - Kept deliberately: every `failed` receipt that still holds a photo has it deleted at the next daily cleanup. That includes receipts the job failed (`extraction_failed`, `no_food_lines`).
+  - FR3.6 allows this ("whichever comes first"), and it keeps personal data for less time.
+  - The code comment now states this behaviour, and a test covers it.
+- **R-19: plan Step 23.**
+  - A new repository method, `listFailedWithPhoto()`, makes the database return only failed receipts that still hold a photo. Before, every failed receipt was read and filtered in code.
+  - Known limit: with no index, Postgres scans the `receipts` table once a day. That is negligible at pilot volume.
+- **Tests.**
+  - New: a cleanup test, and a shared repository case that runs in memory and on Postgres. The Postgres copy skips without `TEST_DATABASE_URL`.
+  - Results: 93 passed, 5 skipped.
+
 ## Test coverage summary
 
-After the R-15 and R-16 fixes: `npx vitest run tests/` gives 19 files passed and 1 skipped; **91 tests passed, 4 skipped, 0 failed**. It was 85 after R-11 and R-12, and 78 after R-01 and R-02. The type check and the build pass. After loop-back 1 it was 69 passed. `tsc --noEmit` passes. The first-pass figures below are kept for the record.
+After the R-18 and R-19 fixes: `npx vitest run tests/` gives 19 files passed and 1 skipped; **93 tests passed, 5 skipped, 0 failed**. It was 91 after R-15 and R-16, 85 after R-11 and R-12, and 78 after R-01 and R-02. The type check and the build pass. After loop-back 1 it was 69 passed. `tsc --noEmit` passes. The first-pass figures below are kept for the record.
 
 | Command | Result |
 |---|---|

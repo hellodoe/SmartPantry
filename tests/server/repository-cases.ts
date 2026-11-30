@@ -89,6 +89,34 @@ export async function receiptTransitionCase(repos: Repositories): Promise<void> 
   expect(await repos.receipts.transition(householdA, randomUUID(), 'failed', { status: 'ready' })).toBeNull();
 }
 
+/** R-19: `listFailedWithPhoto` returns only failed receipts that still hold a photo. */
+export async function failedWithPhotoCase(repos: Repositories): Promise<void> {
+  const household = await repos.households.createForUser(randomUUID());
+
+  const withPhoto = await repos.receipts.create(household);
+  await repos.receipts.update(household, withPhoto.id, {
+    status: 'failed',
+    failureReason: 'no_food_lines',
+    storagePath: `${household}/${withPhoto.id}.jpg`,
+  });
+
+  const withoutPhoto = await repos.receipts.create(household);
+  await repos.receipts.update(household, withoutPhoto.id, { status: 'failed', failureReason: 'stuck', storagePath: null });
+
+  const readyWithPhoto = await repos.receipts.create(household);
+  await repos.receipts.update(household, readyWithPhoto.id, { status: 'ready', storagePath: `${household}/${readyWithPhoto.id}.jpg` });
+
+  // Only this household's rows are checked, so rows left by other tests in a shared database do not matter.
+  const listed = (await repos.receipts.listFailedWithPhoto()).filter((receipt) => receipt.householdId === household);
+  expect(listed).toHaveLength(1);
+  expect(listed[0]).toMatchObject({
+    id: withPhoto.id,
+    status: 'failed',
+    failureReason: 'no_food_lines',
+    storagePath: `${household}/${withPhoto.id}.jpg`,
+  });
+}
+
 /** FR8.2: deleting a household removes what it owns and nothing else. */
 export async function householdCascadeCase(repos: Repositories): Promise<void> {
   const userA = randomUUID();

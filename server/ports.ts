@@ -80,6 +80,12 @@ export interface ReceiptRepository {
   listWithPhotoUploadedBefore(before: string): Promise<Receipt[]>;
   /** System sweep (R-07): receipts in `status` created before `before`. */
   listInStatusCreatedBefore(status: ReceiptStatus, before: string): Promise<Receipt[]>;
+  /**
+   * System sweep (R-16, R-18, review R-19): `failed` receipts that still hold a photo, in every
+   * household. The filter runs in the store, so the daily cost follows the photos left to delete,
+   * not every failed receipt ever stored.
+   */
+  listFailedWithPhoto(): Promise<Receipt[]>;
 }
 
 export type NewReceiptLine = Omit<ReceiptLine, 'id'>;

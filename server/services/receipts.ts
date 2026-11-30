@@ -276,9 +276,9 @@ export function createReceiptService(deps: ReceiptDeps): ReceiptService {
     },
 
     /**
-     * Daily sweep: fail stuck receipts (R-07, R-02), retry the photo deletion of every failed
-     * receipt that still holds a photo, whatever its age (R-16), and delete photos older than
-     * 7 days (FR3.6).
+     * Daily sweep: fail stuck receipts (R-07, R-02), delete the photo of every failed receipt
+     * that still holds one, whatever its age: an earlier deletion that failed (R-16) or a receipt
+     * the job failed (R-18); and delete photos older than 7 days (FR3.6).
      */
     async cleanup(now = new Date()) {
       const processingBefore = new Date(now.getTime() - RECEIPT_STUCK_MS).toISOString();
@@ -294,12 +294,14 @@ export function createReceiptService(deps: ReceiptDeps): ReceiptService {
         if (await failStuck(receipt)) stuckFailed += 1;
       }
       let photosDeleted = 0;
-      // R-16: a failed receipt keeps its path only when an earlier deletion failed; retry it now.
-      // Runs before the 7-day sweep, so a photo cleared here is not listed again below.
-      const failedWithPhoto = (await repos.receipts.listInStatusCreatedBefore('failed', now.toISOString())).filter(
-        (receipt) => receipt.storagePath !== null,
-      );
-      for (const receipt of failedWithPhoto) {
+      // R-16, R-18: every `failed` receipt that still holds a photo has it deleted at the next daily
+      // run, whatever its age. That covers a deletion that failed earlier (the path was written back)
+      // and a receipt the job failed (`extraction_failed`, `no_food_lines`), which keeps its photo by
+      // design until now. A failed receipt cannot be confirmed or re-scanned, so the photo has no
+      // further use (FR3.6 "whichever comes first"). Runs before the 7-day sweep, so a photo cleared
+      // here is not listed again below.
+      // R-19: the store returns only failed receipts that still hold a photo.
+      for (const receipt of await repos.receipts.listFailedWithPhoto()) {
         if ((await deletePhoto(receipt)) !== null) continue;
         // Cleared only after a successful deletion, and only while the receipt is still failed.
         await repos.receipts.transition(receipt.householdId, receipt.id, 'failed', { storagePath: null });

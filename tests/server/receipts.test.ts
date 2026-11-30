@@ -369,4 +369,34 @@ describe('receipt service', () => {
       expect(await repos.receipts.get(a.actor.householdId, ready.id)).toMatchObject({ status: 'ready', storagePath: ready.storagePath });
     });
   });
+
+  describe('a receipt the job failed has its photo deleted at the next daily cleanup (R-18, FR3.6, NFR8)', () => {
+    it('keeps the photo of a no_food_lines receipt until cleanup() runs, which then deletes it and counts it', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-03-01T08:00:00Z'));
+      const { services, a, ai, repos, storage } = await createFixture();
+      ai.receiptLines = ai.receiptLines.filter((line) => !line.isFood);
+      const failed = await services.receipts.upload(a.actor, { mediaType: 'image/jpeg', bytes: JPEG_BYTES });
+      expect(failed).toMatchObject({ status: 'failed', failureReason: 'no_food_lines' });
+      expect(failed.storagePath).not.toBeNull();
+
+      // One day later, before the sweep: reading the receipt does not touch its photo.
+      vi.setSystemTime(new Date('2026-03-02T08:00:00Z'));
+      expect((await services.receipts.get(a.actor, failed.id)).receipt).toMatchObject({
+        status: 'failed',
+        storagePath: failed.storagePath,
+      });
+      expect(storage.paths()).toEqual([failed.storagePath]);
+
+      const result = await services.receipts.cleanup();
+
+      expect(result).toEqual({ stuckFailed: 0, photosDeleted: 1 });
+      expect(storage.paths()).toEqual([]);
+      expect(await repos.receipts.get(a.actor.householdId, failed.id)).toMatchObject({
+        status: 'failed',
+        failureReason: 'no_food_lines',
+        storagePath: null,
+      });
+    });
+  });
 });
