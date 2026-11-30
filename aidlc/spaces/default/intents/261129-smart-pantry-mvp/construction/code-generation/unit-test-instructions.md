@@ -1,0 +1,75 @@
+# Unit Test Instructions — Smart Pantry (poc)
+
+## Framework setup and configuration
+
+- **Runner:** Vitest, configured in `vitest.config.ts` at the workspace root.
+- **Environments:**
+  - `tests/shared/**` and `tests/server/**` run in `node`.
+  - `tests/web/**` run in `jsdom`, with `tests/setup-web.ts` loading the `@testing-library/jest-dom` matchers.
+- **Install once:** `npm install` at the workspace root. All test tooling is in `devDependencies`. No database, cloud account or API key is needed for the default run.
+
+## How to run this build's tests
+
+Run every command from the workspace root, exactly as written.
+
+| What | Command |
+|---|---|
+| All tests of this build | `npx vitest run tests/` |
+| Shared rules and schemas | `npx vitest run tests/shared` |
+| Repositories (in-memory; the Postgres file skips without `TEST_DATABASE_URL`) | `npx vitest run tests/server/repositories.memory.test.ts tests/server/repositories.pg.test.ts` |
+| Business services | `npx vitest run tests/server/inventory.test.ts tests/server/receipts.test.ts tests/server/meals.test.ts tests/server/shopping.test.ts tests/server/plans-account-report.test.ts` |
+| API and household isolation | `npx vitest run tests/server/api.test.ts tests/server/isolation.test.ts` |
+| Web components | `npx vitest run tests/web` |
+| Loop-back 1 additions (plan Step 15) | `npx vitest run tests/server/sample-items.test.ts tests/server/meals.test.ts tests/server/plans-account-report.test.ts tests/server/anthropic-ai.test.ts tests/web/pages.test.tsx` |
+
+- **Runner check.** Before the first test step, `npx vitest run tests/` must start and exit without a configuration error. It reports "no test files" until the first tests exist.
+- **Optional Postgres suite.** Set `TEST_DATABASE_URL` to a disposable Postgres database with `supabase/migrations/0001_init.sql` applied, then run `npx vitest run tests/server/repositories.pg.test.ts`.
+
+## Test scope (Minimal strategy)
+
+There are about 42 tests. Each one is driven by a requirement, and every component has at least one happy-path test:
+
+- **shared:**
+  - urgency levels and the Bucharest date (FR4.1)
+  - name normalisation (FR6.2)
+  - input schemas (FR2.1, FR3.1, FR5.1)
+- **repositories:** CRUD, and the household filter returning nothing for another household (FR1.3).
+- **services:**
+  - inventory (FR2.1–FR2.4, FR4.2)
+  - receipts (FR3.3–FR3.6)
+  - meals (FR5.2–FR5.4, FR5.6, NFR8, NFR11)
+  - shopping (FR6.2–FR6.4)
+  - plans, account and report (FR7.2, FR8.2, FR9.2)
+- **API:**
+  - login and the generic error (FR1.1)
+  - 400 field messages (NFR5)
+  - a Romanian error with a request id (NFR10)
+  - the isolation suite across all record endpoints (NFR4)
+- **web:**
+  - login error (FR1.1)
+  - empty state, delete confirmation and urgency badge (FR2.6, FR2.3, FR4.1)
+  - receipt review confirms only kept lines (FR3.4)
+  - plans intent message (FR7.2)
+  - the Romanian resource covers every used key (NFR1)
+
+## Expected coverage targets
+
+- The poc scope and the Minimal strategy set no line-coverage floor, and no coverage threshold is configured.
+- Build and Test runs the full suite. It may report coverage with `npx vitest run tests/ --coverage`; that report is informational only.
+
+## Mocking and stubbing guidance
+
+- **Adapters.** Services and the API are tested through their ports (`server/ports.ts`) with the in-memory adapters:
+  - `server/adapters/memory/*`
+  - a fake `AuthProvider` that maps test tokens to users
+  - an in-memory `FileStorage`
+  - a fake `AiProvider` that returns fixed receipt lines and meal ideas, or throws, as each test needs
+- **No network.** No test calls Supabase, Netlify or Anthropic. The real adapters are exercised at Build and Test against the real accounts.
+- **Time.** Tests pass explicit dates to `urgencyOf()` and use Vitest fake timers for the 7-day cleanup, the 10-minute stuck rule and the Bucharest date.
+- **Web.** Web tests mock `web/src/api.ts` with `vi.mock`, so components never reach a server.
+
+## Test data management
+
+- Each test builds its own in-memory store through a factory (`tests/server/fixtures.ts`). The factory creates two households, A and B, each with a user, a token and a few items. Tests share no state and need no cleanup.
+- The Postgres suite creates its rows in a transaction and rolls it back.
+- No real personal data is used. Fixture emails use the `example.test` domain.

@@ -1,0 +1,65 @@
+# Build and Test Summary — Smart Pantry (poc)
+
+## Overall status
+
+**Build: passing. Unit tests: passing.** Every quality target this stage can check here is met. One target is still open: the p95 response time (NFR3). It can only be measured on a deployed site, and no stage in this plan owns that.
+
+| Check | Result |
+|---|---|
+| Type check | `npx tsc -p tsconfig.json --noEmit`: exit 0 |
+| Build | `npx vite build`: exit 0, PWA bundle in `dist/` |
+| Tests | `npx vitest run tests/`: 69 passed, 0 failed, 3 skipped |
+
+- **Prerequisites:** see `build-instructions.md`. Building and running the unit tests needs only Node and npm. Running the app for real needs the founder's Supabase (EU), Netlify and Anthropic accounts.
+- **History:** this is the second run. The first run (2026-11-29) found 4 requirements and several components without tests. Loop-back 1 added 20 tests (see `test-results.md` › Loop-Back Log).
+
+## Test type inventory
+
+The strategy is Minimal, so no integration, performance or security instruction files were generated. Unit tests were written at Code Generation:
+
+| Area | Tests |
+|---|---|
+| Shared rules and schemas | 12 |
+| Repositories (in-memory) | 3 |
+| Repositories (Postgres) | 3, skipped |
+| Services, including sample-items | 25 |
+| AI adapter, with a fake SDK client | 7 |
+| API and household isolation | 8 |
+| Web pages and components (in jsdom) | 14 |
+
+## Coverage expectations
+
+The poc scope with the Minimal strategy sets no line-coverage floor. The Testing Contract requires one verifiable test per requirement, a happy-path test per component, and that the existing suite stays green. The plan has no CI Pipeline.
+
+## Target Verification Matrix
+
+| Target ID | Source | Expected | Actual | Evidence | Owning Stage | Verdict |
+|---|---|---|---|---|---|---|
+| TC-SUITE-GREEN | code-generation-plan.md › Testing Contract › scope_floor | Existing test suite green | 69 passed, 0 failed, 3 skipped | `npx vitest run tests/`, exit 0 (test-results.md) | build-and-test | Met |
+| TC-TEST-PER-REQ | code-generation-plan.md › Testing Contract › strategy_volume | One verifiable test per requirement, at the narrowest effective level | Every unit-testable functional requirement has a test. FR1.2's account creation (R-07), FR8.1's menu link (R-08) and FR7.1's page text (R-09) were accepted as risk. NFR6 and NFR9 are covered by review. NFR2 and NFR3 need a deployed site or a browser (rows below) | test-results.md › Requirement-level test check | build-and-test | Met |
+| TC-HAPPY-PER-COMPONENT | code-generation-plan.md › Testing Contract › strategy_volume | At least one happy-path unit test per component | Every component has one, except the real Supabase adapters, which need credentials | test-results.md › Component happy-path check | build-and-test | Met |
+| REQ-NFR3-P95 | requirements.md › NFR3 | p95 under 2 s at the API for standard operations | Not measured | Needs a deployed API with real data. No later stage in this plan owns it | none scheduled | Unverified |
+| REQ-NFR2-PWA | requirements.md › NFR2 | Installable, responsive PWA on current Chrome, Safari and Firefox, from 360 px to desktop | The bundle builds with a manifest and a service worker. Pages were rendered in jsdom. No real browser engine was run | `npx vite build` output; `tests/web/**` (jsdom) | none scheduled | Unverified (browser only) |
+| TC-CI | org.md › Testing Posture | CI execution before merge (not part of the poc floor) | — | The plan runs no CI Pipeline (ci-pipeline is skipped) | — | N/A |
+
+## Readiness assessment
+
+- **Build-ready:** yes. The code type-checks and bundles cleanly.
+- **Test-ready:** yes, for this scope. The suite is green and every requirement and component has its test, with the accepted gaps R-07 to R-09.
+- **Deployment-ready:** not verified here. These can only be checked on a deployed site with the founder's accounts:
+  - the real adapters (Supabase Auth and Storage, live Claude calls)
+  - the background and scheduled functions
+  - the p95 response time
+  - installability in a real browser
+
+  The Code Generation findings accepted as risk still apply. The two that matter most before a pilot:
+  - **R-01:** receipt photos of 6–10 MB fail to upload.
+  - **R-02:** a receipt whose background job never starts keeps the page waiting.
+
+## Known limitations and outstanding items
+
+- **NFR3 p95** is unmeasured. To measure it after deploying, time about 100 requests per standard operation against the deployed `/api` and take the 95th percentile.
+- **`npm audit`** reports 6 moderate advisories in dependencies.
+- **PWA icon:** the manifest has only an SVG icon. iOS installs may need 192 and 512 px PNG icons.
+- **Password reset** is done by the founder in the Supabase dashboard (R-09 of Requirements). There is no reset screen in the app.
+- **No CI pipeline:** tests run only when someone runs them.
