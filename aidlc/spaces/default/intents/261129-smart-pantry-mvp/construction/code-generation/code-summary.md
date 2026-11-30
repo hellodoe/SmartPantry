@@ -152,9 +152,18 @@ All application code is at the workspace root. The record directory only receive
   - New: a cleanup test, and a shared repository case that runs in memory and on Postgres. The Postgres copy skips without `TEST_DATABASE_URL`.
   - Results: 93 passed, 5 skipped.
 
+## Review fixes R-13 and R-17 (2026-11-30, at the person's request)
+
+- **R-13: plan Step 24.** Tests now cover the last two untested receipt paths:
+  - the `<canvas>` fallback used when `OffscreenCanvas` is missing
+  - ReceiptPage's 12-minute polling cutoff, which ends in the FR3.5 failure view with manual entry and makes no further calls
+
+  No application code changed.
+- **R-17: plan Step 25.** The Postgres repository suite ran against a real database, a separate `smartpantry_test` database on the local Supabase Postgres, with the migration applied. Result: 5 of 5 passed, including the `transition` and `listFailedWithPhoto` SQL. The steps to repeat the run are in `unit-test-instructions.md`.
+
 ## Test coverage summary
 
-After the R-18 and R-19 fixes: `npx vitest run tests/` gives 19 files passed and 1 skipped; **93 tests passed, 5 skipped, 0 failed**. It was 91 after R-15 and R-16, 85 after R-11 and R-12, and 78 after R-01 and R-02. The type check and the build pass. After loop-back 1 it was 69 passed. `tsc --noEmit` passes. The first-pass figures below are kept for the record.
+After the R-13 and R-17 fixes: `npx vitest run tests/` gives 19 files passed and 1 skipped; **95 tests passed, 5 skipped, 0 failed**. With `TEST_DATABASE_URL` set to a migrated database, all 100 pass. It was 93 after R-18 and R-19, 91 after R-15 and R-16, 85 after R-11 and R-12, and 78 after R-01 and R-02. The type check and the build pass. After loop-back 1 it was 69 passed. `tsc --noEmit` passes. The first-pass figures below are kept for the record.
 
 | Command | Result |
 |---|---|

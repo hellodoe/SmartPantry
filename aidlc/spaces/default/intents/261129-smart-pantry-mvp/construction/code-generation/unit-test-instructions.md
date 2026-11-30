@@ -20,6 +20,7 @@ Run every command from the workspace root, exactly as written.
 | Business services | `npx vitest run tests/server/inventory.test.ts tests/server/receipts.test.ts tests/server/meals.test.ts tests/server/shopping.test.ts tests/server/plans-account-report.test.ts` |
 | API and household isolation | `npx vitest run tests/server/api.test.ts tests/server/isolation.test.ts` |
 | Web components | `npx vitest run tests/web` |
+| Review fixes R-13 and R-17 (plan Steps 24 and 25) | `npx vitest run tests/web/receipt-image.test.ts tests/web/pages.test.tsx` |
 | Review fixes R-18 and R-19 (plan Steps 22 and 23) | `npx vitest run tests/server/receipts.test.ts tests/server/repositories.memory.test.ts` |
 | Review fixes R-15 and R-16 (plan Steps 20 and 21) | `npx vitest run tests/server/receipts.test.ts` |
 | Review fixes R-11 and R-12 (plan Steps 18 and 19) | `npx vitest run tests/server/receipts.test.ts tests/server/repositories.memory.test.ts tests/web/receipt-image.test.ts` |
@@ -28,10 +29,16 @@ Run every command from the workspace root, exactly as written.
 
 - **Runner check.** Before the first test step, `npx vitest run tests/` must start and exit without a configuration error. It reports "no test files" until the first tests exist.
 - **Optional Postgres suite.** Set `TEST_DATABASE_URL` to a disposable Postgres database with `supabase/migrations/0001_init.sql` applied, then run `npx vitest run tests/server/repositories.pg.test.ts`.
+  - **With the local Supabase stack** (`supabase start`; its database is on port 54322). Use a separate database, so the dev database stays untouched:
+    1. `psql postgres://postgres:postgres@127.0.0.1:54322/postgres -c "create database smartpantry_test"`
+    2. `psql postgres://postgres:postgres@127.0.0.1:54322/smartpantry_test -c "create schema storage; create table storage.buckets (id text primary key, name text not null, public boolean default false);"`. Plain Postgres has no Supabase `storage` schema; this is a stub of it.
+    3. `psql postgres://postgres:postgres@127.0.0.1:54322/smartpantry_test -f supabase/migrations/0001_init.sql`
+    4. `TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:54322/smartpantry_test npx vitest run tests/server/repositories.pg.test.ts`
+  - **Last run (2026-11-30, review finding R-17):** 5 of 5 passed, including the `transition` and `listFailedWithPhoto` cases. Every case rolls back its own transaction.
 
 ## Test scope (Minimal strategy)
 
-There are 93 tests that run, plus 5 Postgres tests that skip without `TEST_DATABASE_URL`. Each one is driven by a requirement, and every component has at least one happy-path test:
+There are 95 tests that run, plus 5 Postgres tests that skip without `TEST_DATABASE_URL` (100 with it set). Each one is driven by a requirement, and every component has at least one happy-path test:
 
 - **shared:**
   - urgency levels and the Bucharest date (FR4.1)

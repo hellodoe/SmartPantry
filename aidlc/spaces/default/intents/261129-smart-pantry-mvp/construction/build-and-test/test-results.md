@@ -17,7 +17,7 @@ The commands come from `construction/code-generation/unit-test-instructions.md`.
 
 | Command | Exit | Files | Tests |
 |---|---|---|---|
-| `npx vitest run tests/` | 0 | 19 passed, 1 skipped | **93 passed, 0 failed, 5 skipped** (98 total) |
+| `npx vitest run tests/` | 0 | 19 passed, 1 skipped | **95 passed, 0 failed, 5 skipped** (100 total); with `TEST_DATABASE_URL` set: **100 passed** |
 
 - **Skipped:** `tests/server/repositories.pg.test.ts`, 3 tests. They run only when `TEST_DATABASE_URL` is set.
 - **Where the tests ran:**
@@ -160,3 +160,15 @@ The target verdicts are unchanged. REQ-NFR3-P95 stays `Unverified`, as the perso
 | `npx vitest run tests/` | 93 passed, 0 failed, 5 skipped (the Postgres suite) |
 
 The target verdicts are unchanged. REQ-NFR3-P95 stays `Unverified`, as the person accepted.
+
+## Re-run after the R-13 and R-17 fixes (2026-11-30)
+
+| Check | Result |
+|---|---|
+| `npx tsc -p tsconfig.json --noEmit` | exit 0 |
+| `npx vite build` | exit 0 |
+| `npx vitest run tests/` | 95 passed, 0 failed, 5 skipped |
+| `TEST_DATABASE_URL=postgres://postgres:postgres@127.0.0.1:54322/smartpantry_test npx vitest run tests/` | **100 passed, 0 failed** |
+
+- **The Postgres repository suite now runs against a real database.** It used `smartpantry_test` on the project's local Supabase Postgres, with a stub `storage.buckets` table and the migration applied. "Postgres repositories: written, skipped" is now "passed".
+- **REQ-NFR3-P95** stays `Unverified`, as the person accepted: it needs a deployed site.

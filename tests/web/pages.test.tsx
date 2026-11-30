@@ -2,7 +2,7 @@
  * One render test per page that had none (UseSoon, Receipt, Meals, Shopping, Account,
  * Privacy), with `web/src/api.ts` mocked so no page reaches a server.
  */
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactElement } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -15,7 +15,7 @@ import { formatAmount } from '../../web/src/i18n.ts';
 import { AccountPage } from '../../web/src/pages/AccountPage.tsx';
 import { MealsPage } from '../../web/src/pages/MealsPage.tsx';
 import { PrivacyPage } from '../../web/src/pages/PrivacyPage.tsx';
-import { ReceiptPage } from '../../web/src/pages/ReceiptPage.tsx';
+import { RECEIPT_POLL_LIMIT_MS, ReceiptPage } from '../../web/src/pages/ReceiptPage.tsx';
 import { ShoppingPage } from '../../web/src/pages/ShoppingPage.tsx';
 import { UseSoonPage } from '../../web/src/pages/UseSoonPage.tsx';
 vi.mock('../../web/src/api.ts', async (importOriginal) => (await import('./api-mock.ts')).mockApiModule(importOriginal as never));
@@ -117,6 +117,55 @@ describe('ReceiptPage (FR3.2)', () => {
     expect(screen.getByTestId('receipt-manual-entry-link')).toHaveAttribute('href', '/inventory?add=1');
     expect(screen.queryByText(t('receipt.canLeave'))).not.toBeInTheDocument();
     expect(api.getReceipt).toHaveBeenCalledTimes(1);
+  });
+
+  it('stops polling after RECEIPT_POLL_LIMIT_MS and shows the FR3.5 failure view with manual entry (R-02, R-13)', async () => {
+    vi.useFakeTimers();
+    try {
+      const receipt: Receipt = {
+        id: 'r3',
+        householdId: 'hh',
+        status: 'uploaded',
+        storagePath: 'hh/r3.jpg',
+        failureReason: null,
+        createdAt: NOW,
+        updatedAt: NOW,
+      };
+      vi.mocked(api.getReceipt).mockResolvedValue({ receipt, lines: [] });
+      renderAt('/receipt/r3', '/receipt/:id', <ReceiptPage />);
+
+      // Just before the limit the page is still polling and shows the pending status.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(RECEIPT_POLL_LIMIT_MS - 1);
+      });
+      const pollsBeforeLimit = vi.mocked(api.getReceipt).mock.calls.length;
+      expect(pollsBeforeLimit).toBeGreaterThan(1);
+      expect(screen.getByTestId('receipt-status-label')).toHaveAttribute('data-status', 'uploaded');
+      expect(screen.getByText(t('receipt.canLeave'))).toBeInTheDocument();
+      expect(screen.queryByTestId('receipt-manual-entry-link')).not.toBeInTheDocument();
+
+      // The poll due at the limit still returns `uploaded`, so the page gives up.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      const label = screen.getByTestId('receipt-status-label');
+      expect(label).toHaveAttribute('data-status', 'failed');
+      expect(screen.getByText(t('receipt.failure.stuck'))).toBeInTheDocument();
+      expect(screen.getByTestId('receipt-manual-entry-link')).toHaveAttribute('href', '/inventory?add=1');
+      expect(screen.queryByText(t('receipt.canLeave'))).not.toBeInTheDocument();
+      const pollsAtLimit = vi.mocked(api.getReceipt).mock.calls.length;
+      expect(pollsAtLimit).toBe(pollsBeforeLimit + 1);
+
+      // No further API calls after the cutoff.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(5 * 60 * 1000);
+      });
+      expect(api.getReceipt).toHaveBeenCalledTimes(pollsAtLimit);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(screen.getByTestId('receipt-status-label')).toHaveAttribute('data-status', 'failed');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

@@ -8,7 +8,7 @@
 |---|---|
 | Type check | `npx tsc -p tsconfig.json --noEmit`: exit 0 |
 | Build | `npx vite build`: exit 0, PWA bundle in `dist/` |
-| Tests | `npx vitest run tests/`: 93 passed, 0 failed, 5 skipped |
+| Tests | `npx vitest run tests/`: 95 passed, 0 failed, 5 skipped (100 of 100 with the test database) |
 
 - **Prerequisites:** see `build-instructions.md`. Building and running the unit tests needs only Node and npm. Running the app for real needs the founder's Supabase (EU), Netlify and Anthropic accounts.
 - **History:** this is the second run. The first run (2026-11-29) found 4 requirements and several components without tests. Loop-back 1 added 20 tests (see `test-results.md` › Loop-Back Log).
@@ -21,7 +21,7 @@ The strategy is Minimal, so no integration, performance or security instruction 
 |---|---|
 | Shared rules and schemas | 12 |
 | Repositories (in-memory) | 3 |
-| Repositories (Postgres) | 3, skipped |
+| Repositories (Postgres) | 5; pass against a real Postgres database |
 | Services, including sample-items and the stuck-receipt rule | 28 |
 | AI adapter, with a fake SDK client | 7 |
 | API, upload limits and household isolation | 8 |
@@ -35,7 +35,7 @@ The poc scope with the Minimal strategy sets no line-coverage floor. The Testing
 
 | Target ID | Source | Expected | Actual | Evidence | Owning Stage | Verdict |
 |---|---|---|---|---|---|---|
-| TC-SUITE-GREEN | code-generation-plan.md › Testing Contract › scope_floor | Existing test suite green | 93 passed, 0 failed, 5 skipped | `npx vitest run tests/`, exit 0 (test-results.md) | build-and-test | Met |
+| TC-SUITE-GREEN | code-generation-plan.md › Testing Contract › scope_floor | Existing test suite green | 95 passed, 0 failed, 5 skipped (100 of 100 with the test database) | `npx vitest run tests/`, exit 0 (test-results.md) | build-and-test | Met |
 | TC-TEST-PER-REQ | code-generation-plan.md › Testing Contract › strategy_volume | One verifiable test per requirement, at the narrowest effective level | Every unit-testable functional requirement has a test. FR1.2's account creation (R-07), FR8.1's menu link (R-08) and FR7.1's page text (R-09) were accepted as risk. NFR6 and NFR9 are covered by review. NFR2 and NFR3 need a deployed site or a browser (rows below) | test-results.md › Requirement-level test check | build-and-test | Met |
 | TC-HAPPY-PER-COMPONENT | code-generation-plan.md › Testing Contract › strategy_volume | At least one happy-path unit test per component | Every component has one, except the real Supabase adapters, which need credentials | test-results.md › Component happy-path check | build-and-test | Met |
 | REQ-NFR3-P95 | requirements.md › NFR3 | p95 under 2 s at the API for standard operations | Not measured | Needs a deployed API with real data. No later stage in this plan owns it | none scheduled | Unverified |
@@ -53,7 +53,7 @@ The poc scope with the Minimal strategy sets no line-coverage floor. The Testing
   - installability in a real browser
 
   R-01 (large photos) and R-02 (a receipt that never starts processing) were fixed on 2026-11-30, at the person's request. Still worth doing before a pilot:
-  - **R-11 and R-12 were fixed too** (status changes are now conditional; photos are upright and carry no location data). R-15 and R-16 were fixed as well. R-18 and R-19 were fixed too: failed receipts' photos are deliberately deleted at the next daily run, and the cleanup query filters in the database. Remaining minor point: R-17 (the Postgres status-change query has not been run against a real database).
+  - **R-11 and R-12 were fixed too** (status changes are now conditional; photos are upright and carry no location data). R-15 and R-16 were fixed as well. R-18 and R-19 were fixed too: failed receipts' photos are deliberately deleted at the next daily run, and the cleanup query filters in the database. R-13 and R-17 were closed too: the last untested receipt paths have tests, and the Postgres suite passes against a real database.
   - **Live check:** upload a real 6–10 MB phone photo against the deployed site and the live Claude API.
 
 ## Known limitations and outstanding items
