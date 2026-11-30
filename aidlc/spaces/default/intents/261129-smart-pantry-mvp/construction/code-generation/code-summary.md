@@ -128,9 +128,20 @@ All application code is at the workspace root. The record directory only receive
   - The `<canvas>` fallback (for browsers without `OffscreenCanvas`) and the client's 12-minute polling cutoff are untested.
   - The Postgres `transition` runs only with `TEST_DATABASE_URL`.
 
+## Review fixes R-15 and R-16 (2026-11-30, at the person's request)
+
+- **R-15: plan Step 20.**
+  - If starting the background job throws, `upload()` now fails the receipt only while it is still `uploaded`, through the shared `failFrom` helper, which uses `transition`.
+  - When that change applies, the photo is deleted at once.
+  - A receipt the job already moved on is left alone, and the upload returns its current state.
+- **R-16: plan Step 21.**
+  - The daily `cleanup()` now retries deleting the photo of every `failed` receipt that still has one, whatever its age. It clears the path only after the deletion succeeds.
+  - Tests now cover a failed deletion during the stuck rule, the retry the next day, and a retry that fails again.
+- **Tests.** 6 new tests in `tests/server/receipts.test.ts`.
+
 ## Test coverage summary
 
-After the R-11 and R-12 fixes: `npx vitest run tests/` gives 19 files passed and 1 skipped; **85 tests passed, 4 skipped, 0 failed**. After R-01 and R-02 it was 78. The type check and the build pass. After loop-back 1 it was 69 passed. `tsc --noEmit` passes. The first-pass figures below are kept for the record.
+After the R-15 and R-16 fixes: `npx vitest run tests/` gives 19 files passed and 1 skipped; **91 tests passed, 4 skipped, 0 failed**. It was 85 after R-11 and R-12, and 78 after R-01 and R-02. The type check and the build pass. After loop-back 1 it was 69 passed. `tsc --noEmit` passes. The first-pass figures below are kept for the record.
 
 | Command | Result |
 |---|---|

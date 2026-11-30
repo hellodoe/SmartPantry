@@ -4,7 +4,7 @@
 
 - Builds: the Smart Pantry core loop. It has a Romanian React PWA, a TypeScript API on Netlify Functions, a Supabase Postgres schema with private EU storage, Claude receipt reading and meal ideas behind adapters, a seed script and a pilot report script.
 - Touches: `package.json`, `web/`, `server/`, `shared/`, `netlify/functions/`, `supabase/migrations/0001_init.sql`, `scripts/`, `tests/`, `netlify.toml`, `.env.example`, `.gitignore` (a new block is appended).
-- Tests: about 60 Vitest tests. They are unit tests for the schemas, rules and services, API tests with the household-isolation suite, and component tests. Step 15 adds about 10–12 tests after Build and Test loop-back 1. Steps 16–17 fix review findings R-01 (the photo size) and R-02 (a receipt that never starts processing), at the person's request, and add about 9 tests. Steps 18–19 fix R-11 (status changes overwriting each other) and R-12 (photo orientation and location data), at the person's request. A Postgres repository suite is also written; it runs only when `TEST_DATABASE_URL` is set.
+- Tests: about 60 Vitest tests. They are unit tests for the schemas, rules and services, API tests with the household-isolation suite, and component tests. Step 15 adds about 10–12 tests after Build and Test loop-back 1. Steps 16–17 fix review findings R-01 (the photo size) and R-02 (a receipt that never starts processing), at the person's request, and add about 9 tests. Steps 18–19 fix R-11 (status changes overwriting each other) and R-12 (photo orientation and location data), at the person's request. Steps 20–21 fix R-15 and R-16, at the person's request. A Postgres repository suite is also written; it runs only when `TEST_DATABASE_URL` is set.
 
 ## Inputs
 
@@ -408,6 +408,29 @@ The traceability IDs come from `requirements.md`.
     - a photo still over 3.5 MB at quality 0.55 is rejected with the formats message (closes part of R-13)
     - a transparent PNG gets a white fill before it is drawn (closes part of R-13)
   - Run `npx vitest run tests/web/receipt-image.test.ts`, then the full `npx vitest run tests/`, `npx tsc -p tsconfig.json --noEmit` and `npx vite build`.
+
+- [x] **Step 20 — The upload's failure path changes the status only from `uploaded` (review finding R-15)** (FR3.5, FR3.6)
+  - **Problem.** When `jobs.processReceipt` throws, `upload()` calls `fail()`, which writes `failed` unconditionally. A network error can be thrown even though the background function did start. In that case `fail()` overwrites a `processing` or `ready` receipt. That wastes the AI call or leaves lines behind, and the photo waits for the 7-day sweep.
+  - **Fix**, in `server/services/receipts.ts`:
+    - `fail()` uses `repos.receipts.transition(householdId, id, 'uploaded', { status: 'failed', failureReason: reason, storagePath: null })`.
+    - When that transition matched, `fail()` deletes the photo with the existing `deletePhoto`. If the deletion fails, it puts the path back the same way `failStuck` does.
+    - When it did not match (the job already claimed the receipt), `fail()` changes nothing and logs at `warn`.
+    - `upload()` then returns the receipt's current state (re-read). Both callers in `upload()` keep their behaviour otherwise; the storage-upload failure path is still `uploaded`, so it matches.
+  - **Tests**, written after implementing, in `tests/server/receipts.test.ts`:
+    - The jobs fake throws after the job has moved the receipt to `ready`. `upload()` returns the `ready` receipt, which keeps its lines and photo.
+    - The jobs fake throws without starting anything. The receipt ends `failed`/`extraction_failed` and its photo is deleted.
+  - Run `npx vitest run tests/server/receipts.test.ts`.
+
+- [x] **Step 21 — A photo whose deletion failed is retried by the next daily cleanup, and this is tested (review finding R-16)** (FR3.6)
+  - **Problem.**
+    - No test makes `storage.delete` throw during `failStuck`.
+    - The comment says "the daily cleanup retries it", but only the 7-day photo sweep picks up such a photo. A failed receipt's photo can therefore stay for up to 7 days.
+  - **Fix**, in `server/services/receipts.ts` `cleanup()`: also delete the photo of every `failed` receipt that still has one, whatever its age, using `listInStatusCreatedBefore('failed', now)` filtered to rows with a `storagePath`. Clear the path only after a successful deletion. Count these in the cleanup result. This needs no new repository method and no schema change.
+  - **Tests**, written after implementing, in `tests/server/receipts.test.ts`:
+    - `storage.delete` throws during `failStuck` (via `get()`). The receipt is `failed`/`stuck` and still holds its `storagePath`.
+    - The next `cleanup()` with working storage deletes that photo the same day and clears the path.
+    - `cleanup()` does not touch the photo of a `ready` receipt younger than 7 days.
+  - Run `npx vitest run tests/server/receipts.test.ts`, then the full `npx vitest run tests/`, `npx tsc -p tsconfig.json --noEmit` and `npx vite build`.
 
 ## Requirement to step map
 

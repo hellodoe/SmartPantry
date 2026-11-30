@@ -20,6 +20,7 @@ Run every command from the workspace root, exactly as written.
 | Business services | `npx vitest run tests/server/inventory.test.ts tests/server/receipts.test.ts tests/server/meals.test.ts tests/server/shopping.test.ts tests/server/plans-account-report.test.ts` |
 | API and household isolation | `npx vitest run tests/server/api.test.ts tests/server/isolation.test.ts` |
 | Web components | `npx vitest run tests/web` |
+| Review fixes R-15 and R-16 (plan Steps 20 and 21) | `npx vitest run tests/server/receipts.test.ts` |
 | Review fixes R-11 and R-12 (plan Steps 18 and 19) | `npx vitest run tests/server/receipts.test.ts tests/server/repositories.memory.test.ts tests/web/receipt-image.test.ts` |
 | Review fixes R-01 and R-02 (plan Steps 16 and 17) | `npx vitest run tests/web/receipt-image.test.ts tests/server/api.test.ts tests/server/receipts.test.ts tests/web/pages.test.tsx` |
 | Loop-back 1 additions (plan Step 15) | `npx vitest run tests/server/sample-items.test.ts tests/server/meals.test.ts tests/server/plans-account-report.test.ts tests/server/anthropic-ai.test.ts tests/web/pages.test.tsx` |
@@ -29,7 +30,7 @@ Run every command from the workspace root, exactly as written.
 
 ## Test scope (Minimal strategy)
 
-There are 85 tests that run, plus 4 Postgres tests that skip without `TEST_DATABASE_URL`. Each one is driven by a requirement, and every component has at least one happy-path test:
+There are 91 tests that run, plus 4 Postgres tests that skip without `TEST_DATABASE_URL`. Each one is driven by a requirement, and every component has at least one happy-path test:
 
 - **shared:**
   - urgency levels and the Bucharest date (FR4.1)

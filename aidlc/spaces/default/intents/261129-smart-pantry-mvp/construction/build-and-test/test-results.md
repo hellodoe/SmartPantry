@@ -17,7 +17,7 @@ The commands come from `construction/code-generation/unit-test-instructions.md`.
 
 | Command | Exit | Files | Tests |
 |---|---|---|---|
-| `npx vitest run tests/` | 0 | 19 passed, 1 skipped | **85 passed, 0 failed, 4 skipped** (89 total) |
+| `npx vitest run tests/` | 0 | 19 passed, 1 skipped | **91 passed, 0 failed, 4 skipped** (95 total) |
 
 - **Skipped:** `tests/server/repositories.pg.test.ts`, 3 tests. They run only when `TEST_DATABASE_URL` is set.
 - **Where the tests ran:**
@@ -140,3 +140,13 @@ REQ-NFR2-PWA is `Unverified` only because no real browser ran it. That is said a
 
 - **Skipped:** the 4 tests are the Postgres suite, which now includes the new `transition` case. It needs `TEST_DATABASE_URL`.
 - **Target verdicts:** unchanged. REQ-NFR3-P95 stays `Unverified`, as the person accepted.
+
+## Re-run after the R-15 and R-16 fixes (2026-11-30)
+
+| Check | Result |
+|---|---|
+| `npx tsc -p tsconfig.json --noEmit` | exit 0 |
+| `npx vite build` | exit 0 |
+| `npx vitest run tests/` | 91 passed, 0 failed, 4 skipped (the Postgres suite) |
+
+The target verdicts are unchanged. REQ-NFR3-P95 stays `Unverified`, as the person accepted.

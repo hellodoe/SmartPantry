@@ -1,13 +1,46 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { silentLogger } from '../../server/logger.ts';
-import type { Repositories } from '../../server/ports.ts';
+import type { FileStorage, ReceiptJob, Repositories } from '../../server/ports.ts';
 import { createEventService } from '../../server/services/events.ts';
-import { createReceiptService } from '../../server/services/receipts.ts';
+import { createReceiptService, type ReceiptService } from '../../server/services/receipts.ts';
 import { createFixture, FAKE_USAGE, JPEG_BYTES, aiFailure, type Fixture } from './fixtures.ts';
 
 afterEach(() => {
   vi.useRealTimers();
 });
+
+/**
+ * A receipt service over the fixture's stores whose job starter is `startJob`, which gets the
+ * service itself so it can run the real job before failing. `storage` replaces the fixture's.
+ */
+function serviceWith(
+  fixture: Fixture,
+  startJob: (job: ReceiptJob, service: ReceiptService) => Promise<void>,
+  storage: FileStorage = fixture.storage,
+): ReceiptService {
+  const service: ReceiptService = createReceiptService({
+    repos: fixture.repos,
+    storage,
+    ai: fixture.ai,
+    jobs: { processReceipt: (job) => startJob(job, service), generateMeals: async () => {} },
+    events: createEventService(fixture.repos),
+    logger: silentLogger,
+  });
+  return service;
+}
+
+/** The fixture's storage, except that `delete` rejects while `failing.on` is true. */
+function flakyDeleteStorage(fixture: Fixture) {
+  const failing = { on: true };
+  const storage: FileStorage = {
+    ...fixture.storage,
+    async delete(paths) {
+      if (failing.on) throw new Error('storage unavailable');
+      return fixture.storage.delete(paths);
+    },
+  };
+  return { storage, failing };
+}
 
 /** An uploaded receipt with its photo stored, as if the background job never ran. */
 async function uploadedWithoutJob(fixture: Fixture) {
@@ -225,6 +258,115 @@ describe('receipt service', () => {
       expect(storage.paths()).toEqual([]);
       // The call was paid for, so its usage is still recorded (NFR11).
       expect(await repos.aiUsage.listForHousehold(a.actor.householdId)).toMatchObject([{ purpose: 'receipt', inputTokens: FAKE_USAGE.inputTokens }]);
+    });
+  });
+
+  describe('the upload failure path changes the status only from uploaded (R-15, FR3.5, FR3.6)', () => {
+    it('returns the ready receipt with its lines and photo when the job start throws after the job finished', async () => {
+      const fixture = await createFixture();
+      const { a, repos, storage } = fixture;
+      // A network error after the background function already ran to completion.
+      const service = serviceWith(fixture, async (job, self) => {
+        await self.process(job);
+        throw new Error('network error after start');
+      });
+
+      const uploaded = await service.upload(a.actor, { mediaType: 'image/jpeg', bytes: JPEG_BYTES });
+
+      expect(uploaded).toMatchObject({ status: 'ready', failureReason: null });
+      expect(uploaded.storagePath).not.toBeNull();
+      expect(storage.paths()).toEqual([uploaded.storagePath]);
+      expect((await repos.receiptLines.listForReceipt(a.actor.householdId, uploaded.id)).map((line) => line.name)).toEqual([
+        'Lapte 1,5%',
+        'Pâine albă',
+      ]);
+    });
+
+    it('fails the receipt as extraction_failed and deletes its photo when the job never started', async () => {
+      const fixture = await createFixture();
+      const { a, ai, repos, storage } = fixture;
+      const service = serviceWith(fixture, async () => {
+        throw new Error('background function returned 500');
+      });
+
+      const uploaded = await service.upload(a.actor, { mediaType: 'image/jpeg', bytes: JPEG_BYTES });
+
+      expect(uploaded).toMatchObject({ status: 'failed', failureReason: 'extraction_failed', storagePath: null });
+      expect(await repos.receipts.get(a.actor.householdId, uploaded.id)).toMatchObject({ status: 'failed', storagePath: null });
+      expect(storage.paths()).toEqual([]);
+      expect(ai.receiptCalls).toHaveLength(0);
+    });
+  });
+
+  describe('a photo whose deletion failed is retried by the next daily cleanup (R-16, FR3.6)', () => {
+    /** A receipt failed as stuck by `get()` while storage deletion was down. */
+    async function stuckWhileStorageDown() {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-03-01T08:00:00Z'));
+      const fixture = await createFixture();
+      const { storage, failing } = flakyDeleteStorage(fixture);
+      const service = serviceWith(fixture, async () => {}, storage);
+      const receipt = await uploadedWithoutJob(fixture);
+      vi.setSystemTime(new Date('2026-03-01T08:02:01Z'));
+      const view = await service.get(fixture.a.actor, receipt.id);
+      return { fixture, service, failing, receipt, view };
+    }
+
+    it('keeps the photo path on the failed/stuck receipt when storage.delete throws during the stuck rule', async () => {
+      const { fixture, receipt, view } = await stuckWhileStorageDown();
+
+      expect(view.receipt).toMatchObject({ status: 'failed', failureReason: 'stuck', storagePath: receipt.storagePath });
+      expect(await fixture.repos.receipts.get(fixture.a.actor.householdId, receipt.id)).toMatchObject({
+        status: 'failed',
+        failureReason: 'stuck',
+        storagePath: receipt.storagePath,
+      });
+      expect(fixture.storage.paths()).toEqual([receipt.storagePath]);
+    });
+
+    it('deletes that photo and clears the path on the next cleanup the same day, once storage works', async () => {
+      const { fixture, service, failing, receipt } = await stuckWhileStorageDown();
+      failing.on = false;
+
+      vi.setSystemTime(new Date('2026-03-01T23:00:00Z'));
+      const result = await service.cleanup();
+
+      expect(result).toEqual({ stuckFailed: 0, photosDeleted: 1 });
+      expect(fixture.storage.paths()).toEqual([]);
+      expect(await fixture.repos.receipts.get(fixture.a.actor.householdId, receipt.id)).toMatchObject({
+        status: 'failed',
+        failureReason: 'stuck',
+        storagePath: null,
+      });
+    });
+
+    it('leaves the path in place when the retry fails again, for the following run', async () => {
+      const { fixture, service, receipt } = await stuckWhileStorageDown();
+
+      vi.setSystemTime(new Date('2026-03-01T23:00:00Z'));
+      const result = await service.cleanup();
+
+      expect(result).toEqual({ stuckFailed: 0, photosDeleted: 0 });
+      expect(await fixture.repos.receipts.get(fixture.a.actor.householdId, receipt.id)).toMatchObject({
+        status: 'failed',
+        storagePath: receipt.storagePath,
+      });
+      expect(fixture.storage.paths()).toEqual([receipt.storagePath]);
+    });
+
+    it('does not touch the photo of a ready receipt younger than 7 days', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-03-01T08:00:00Z'));
+      const { services, a, repos, storage } = await createFixture();
+      const ready = await services.receipts.upload(a.actor, { mediaType: 'image/jpeg', bytes: JPEG_BYTES });
+      expect(ready.status).toBe('ready');
+
+      vi.setSystemTime(new Date('2026-03-07T08:00:00Z'));
+      const result = await services.receipts.cleanup();
+
+      expect(result).toEqual({ stuckFailed: 0, photosDeleted: 0 });
+      expect(storage.paths()).toEqual([ready.storagePath]);
+      expect(await repos.receipts.get(a.actor.householdId, ready.id)).toMatchObject({ status: 'ready', storagePath: ready.storagePath });
     });
   });
 });
